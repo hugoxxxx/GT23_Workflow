@@ -1,6 +1,7 @@
 """画幅快捷键、位置控制与照片拖动。"""
 from gui import palette
 from gui.components.free_frame import FreeFrame
+from gui.components.title_drag import TitleDrag
 from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -61,6 +62,8 @@ class Composition(ttk.Frame):
             scale.pack(fill="x", expand=True, padx=6)
             self.controls.append((label, scale, entry))
         self.free = FreeFrame(self)
+        self.titles = TitleDrag(self)
+        self.canvas.bind("<Motion>", self.titles.hover, add="+")
         self.canvas.bind("<ButtonPress-1>", self.start)
         self.canvas.bind("<B1-Motion>", self.motion)
         self.canvas.bind("<ButtonRelease-1>", self.release)
@@ -120,6 +123,7 @@ class Composition(ttk.Frame):
         self.draw_bar()
 
     def set_geometry(self, data):
+        self.titles.cancel()
         self.free.cancel()
         self.clip.place_forget()
         if ":" in self.panel.target_ratio_var.get():
@@ -147,13 +151,15 @@ class Composition(ttk.Frame):
         if not self.geometry_data:
             text = "预览" if zh else "Preview"
         elif self.free.enabled:
-            text = ("预览   /   拖照片或外框 · Shift 锁定方向 · 双击居中" if zh else
-                    "Drag photo or frame · Shift locks direction · Double-click to center")
+            text = ("预览   /   拖照片或外框 · Shift 锁方向" if zh else
+                    "Drag photo or frame · Shift locks axis")
         elif any(self.axes):
             direction = ("左右" if self.axes[0] else "上下") if zh else ("horizontally" if self.axes[0] else "vertically")
             text = f"预览   /   {direction}拖动照片，双击归零" if zh else f"Drag {direction} · Double-click to reset"
         else:
             text = "预览   /   选择比例，留白充足时可移动照片" if zh else "Preview   /   Choose a fixed ratio to reposition"
+        if self.titles.layers:
+            text += " · 拖标题排版，双击复位" if zh else " · Drag titles, double-click to reset"
         self.panel.preview_frame.configure(text=text)
         self.show_margins()
 
@@ -211,6 +217,9 @@ class Composition(ttk.Frame):
         self.panel.on_params_changed()
 
     def double_click(self, event):
+        title = self.titles.hit(event)
+        if title:
+            return self.titles.reset(title)
         if self.free.enabled:
             box = self.canvas.bbox("photo")
             if not box or self.free.hit(event, box) != "move":
@@ -227,6 +236,10 @@ class Composition(ttk.Frame):
         box = self.canvas.bbox("photo")
         if not box:
             return
+        if event:
+            title = self.titles.hit(event)
+            if title:
+                return self.titles.start(title, event)
         if self.free.enabled:
             if event:
                 self.free.start(event, box)
@@ -255,7 +268,7 @@ class Composition(ttk.Frame):
                 self.clip.create_line(width*k, 0, width*k, height, fill="white", dash=(4, 4))
                 self.clip.create_line(0, height*k, width, height*k, fill="white", dash=(4, 4))
             return
-        self.tile = ImageTk.PhotoImage(image.crop((x, y, x+w, y+h)).resize(
+        self.tile = ImageTk.PhotoImage(self.titles.clean_crop((x, y, x+w, y+h)).resize(
             (max(1, round(w*sx)), max(1, round(h*sy)))))
         c = self.canvas
         c.create_rectangle(*box, fill=palette.TINT, outline=palette.ACCENT, tags="guide")
@@ -270,6 +283,8 @@ class Composition(ttk.Frame):
             c.create_line(a,v,a+(w+tw)*sx,v,fill=palette.ACCENT,dash=(3,5),tags="guide")
 
     def motion(self, event):
+        if self.titles.active:
+            return self.titles.motion(event)
         if self.free.handle:
             return self.free.motion(event)
         if not self.drag:
@@ -291,6 +306,8 @@ class Composition(ttk.Frame):
             self.show_margins()
 
     def release(self, event):
+        if self.titles.active:
+            return self.titles.release(event)
         if self.free.handle:
             return self.free.release(event)
         if self.drag:

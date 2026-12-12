@@ -208,7 +208,7 @@ class FreeFrame:
         if self.tile is None:
             x, y = g["position"]
             pw, ph = g["photo"]
-            photo = p._current_preview_pil.crop((x, y, x+pw, y+ph))
+            photo = self.owner.titles.clean_crop((x, y, x+pw, y+ph))
             dims = max(1, round((w-sum(base[:2]))*sx)), max(1, round((h-sum(base[2:]))*sy))
             self.tile = ImageTk.PhotoImage(photo.resize(dims))
             c.itemconfigure("photo", state="hidden")

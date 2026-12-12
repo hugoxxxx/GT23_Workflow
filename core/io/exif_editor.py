@@ -1,6 +1,10 @@
-import os
+import logging
 from fractions import Fraction
+
 from PIL import Image
+
+from .photos import DECODE_SLOTS
+
 try:
     import piexif
 except ImportError:
@@ -22,7 +26,7 @@ class ExifEditor:
         try:
             # EN: Extract raw exif directly without full loading if possible
             # CN: 尽可能直接提取原始 EXIF 字节流作为兜底
-            with Image.open(original_path) as test_img:
+            with DECODE_SLOTS, Image.open(original_path) as test_img:
                 if test_img.format == "PNG":
                     test_img.load()
                 raw_fallback = test_img.info.get("exif", b"")
@@ -33,8 +37,8 @@ class ExifEditor:
                         if tag not in (270, 271, 272, 305, 306, 315, 33432, 34665, 34853):
                             del tags[tag]
                     raw_fallback = tags.tobytes()
-        except: 
-            pass
+        except (OSError, ValueError, TypeError, SyntaxError, OverflowError) as exc:
+            logging.getLogger(__name__).warning("EXIF read failed: %s", exc)
 
         if not piexif:
             # 无依赖时也必须去掉已应用的方向，不能把旧方向写回成品。

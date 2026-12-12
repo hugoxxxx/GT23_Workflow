@@ -1,10 +1,14 @@
-import time
 import io
+import time
+
 from PIL import Image, ImageDraw
-from ..branding.logo_finder import LogoFinder
-from .text_adjuster import TextAdjuster
-from .engine import TypoEngine
+
+from core.preset_validation import title_offsets
+
 from ..branding.lens_parser import LensParser
+from ..branding.logo_finder import LogoFinder
+from .engine import TypoEngine
+from .text_adjuster import TextAdjuster
 
 try:
     import cairosvg
@@ -62,7 +66,7 @@ class TextRenderer:
             sub_draw_pos = (new_w // 2, base_y + int(actual_gap * 0.58))
 
         # --- EN: LOGO RENDERING ---
-        logo_drawn = False
+        logo = None
         if data.get('camera_logo', True) and data.get('show_model', 1):
             make = str(data.get('Make') or "").strip()
             model = str(data.get('Model') or "").strip()
@@ -102,46 +106,60 @@ class TextRenderer:
                                 new_pixels.append((r, g, b, a))
                         logo_img.putdata(new_pixels)
 
-                    logo_x = (new_w - logo_img.width) // 2
-                    logo_y = main_draw_pos[1] - logo_img.height // 2
-                    draw._image.paste(logo_img, (logo_x, logo_y), logo_img)
-                    logo_drawn = True
+                    logo = logo_img
                     timings['logo_render'] = time.perf_counter() - t_logo_start
                 except Exception as e:
                     print(f"CN: [!] Logo 渲染失败: {e}")
 
-        # --- EN: TEXT DRAWING ---
-        try:
-            def draw_text_internal(text, pos, font_path, size, color, key):
-                if "1050" in str(font_path).upper():
-                    # EN: Apply Zeiss T* Red logic if applicable
-                    # CN: 应用蔡司 T* 红逻辑
-                    target_colors = LensParser._get_zeiss_colors(text, color) if "T*" in text else color
-                    png_img = TypoEngine.draw_png_text(text, "assets/fonts/1050", spacing_ratio=0.15, color=target_colors)
-                    if png_img.height > 0:
-                        # EN: Scaling: png_img is now tightly cropped, so size/height is accurate
-                        final_w = int(png_img.width * (size / png_img.height))
-                        png_img = png_img.resize((final_w, int(size)), Image.Resampling.LANCZOS)
-                    
-                    max_w = int(new_w - side_pad_left - side_pad_right - 40)
-                    if png_img.width > max_w:
-                        png_img = png_img.resize((max_w, int(png_img.height * (max_w / png_img.width))), Image.Resampling.LANCZOS)
-                        
-                    draw._image.paste(png_img, (int(pos[0] - png_img.width // 2), int(pos[1] - png_img.height // 2)), png_img)
-                else:
-                    TypoEngine.draw_mixed_text(draw, pos, [{"type": "text", "content": text, "color": color}], font_path, size, color, timings=timings, key_prefix=key)
+        # 每行单独生成透明图层。预览的可拖动区域与成品共用实际像素边界。
+        canvas = draw._image
+        geometry = timings.get("geometry", {})
+        shadow = geometry.get("shadow", 0) // 2
+        offsets = title_offsets(data.get("title_offsets"))
 
-            if not logo_drawn:
-                draw_text_internal(main_text, main_draw_pos, resolved_main, m_size, m_color, 'text_main')
-            
-            if "1050" in str(resolved_sub).upper():
-                draw_text_internal(sub_text, sub_draw_pos, resolved_sub, s_size, s_color, 'text_sub')
+        def place(key, position, layer):
+            if layer is None:
+                return
+            if layer.width > new_w or layer.height > new_h:
+                layer.thumbnail((new_w, new_h), Image.Resampling.LANCZOS)
+            x0 = (new_w-layer.width)//2
+            y0 = position[1]-layer.height//2
+            dx, dy = offsets.get(key, (0, 0))
+            x = max(0, min(new_w-layer.width, x0+round(dx*new_w)))
+            y = max(0, min(new_h-layer.height, y0+round(dy*new_h)))
+            if data.get("_editable_titles"):
+                geometry.setdefault("titles", {})[key] = dict(
+                    image=layer, origin=(x0+shadow, y0+shadow), xy=(x+shadow, y+shadow),
+                    under=canvas.crop((x, y, x+layer.width, y+layer.height)).convert("RGB"))
+            if canvas.mode == "RGBA":
+                canvas.alpha_composite(layer, (x, y))
             else:
-                sub_segments = LensParser.prepare_segments(data, s_color, data.get("use_lens_branding", True))
-                TypoEngine.draw_mixed_text(draw, sub_draw_pos, sub_segments, resolved_sub, s_size, s_color, timings=timings, key_prefix='text_sub')
+                canvas.paste(layer, (x, y), layer)
 
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            if not logo_drawn: draw.text(main_draw_pos, main_text, fill=m_color, anchor="mm")
-            draw.text(sub_draw_pos, sub_text, fill=s_color, anchor="mm")
+        def line(key, text, path, size, color):
+            if not text and key == "main":
+                return None
+            if "1050" in str(path).upper():
+                if not text:
+                    return None
+                colors = LensParser._get_zeiss_colors(text, color) if "T*" in text else color
+                png = TypoEngine.draw_png_text(text, "assets/fonts/1050", spacing_ratio=0.15, color=colors)
+                ratio = min(size/max(1, png.height), max(1, new_w-side_pad_left-side_pad_right-40)/max(1, png.width))
+                return png.resize((max(1, int(png.width*ratio)), max(1, int(png.height*ratio))),
+                                  Image.Resampling.LANCZOS).convert("RGBA")
+            segments = ([{"type": "text", "content": text, "color": color}] if key == "main"
+                        else LensParser.prepare_segments(data, color, data.get("use_lens_branding", True)))
+            height = min(new_h, max(48, 3*size))
+            strip = Image.new("RGBA", (new_w, height))
+            painter = ImageDraw.Draw(strip)
+            pos = new_w//2, height//2
+            try:
+                TypoEngine.draw_mixed_text(painter, pos, segments, path, size, color,
+                                           timings=timings, key_prefix="text_"+key)
+            except Exception:
+                painter.text(pos, text, fill=color, anchor="mm")
+            bounds = strip.getbbox()
+            return strip.crop(bounds) if bounds else None
+
+        place("main", main_draw_pos, logo if logo is not None else line("main", main_text, resolved_main, m_size, m_color))
+        place("sub", sub_draw_pos, line("sub", sub_text, resolved_sub, s_size, s_color))

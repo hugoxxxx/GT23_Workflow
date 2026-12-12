@@ -89,5 +89,5 @@ class FrostedTheme(BaseTheme):
                 return (255, 255, 255), (225, 225, 225)
             else:
                 return (255, 255, 255), (242, 242, 242)
-        except:
+        except (OSError, ValueError, TypeError, IndexError, ArithmeticError):
             return default_main, default_sub

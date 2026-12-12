@@ -1,14 +1,18 @@
-from core.io.saver import save_jpeg
+import logging
+
 # contact_sheet.py
 import os
-from core.io.photos import EXTENSIONS
 import sys
+
+from core.io.photos import EXTENSIONS, PHOTO_ERRORS, PhotoReadError, readable_headers
+from core.io.saver import save_jpeg
 from core.metadata import MetadataHandler
 from core.renderers.renderer_66 import Renderer66
-from core.renderers.renderer_645 import Renderer645
 from core.renderers.renderer_67 import Renderer67
 from core.renderers.renderer_135 import Renderer135
 from core.renderers.renderer_135hf import Renderer135HF
+from core.renderers.renderer_645 import Renderer645
+
 
 class ContactSheetPro:
     def __init__(self):
@@ -32,8 +36,13 @@ class ContactSheetPro:
             
             input_dir = os.path.join(working_dir, "photos_in")
             output_dir = os.path.join(working_dir, "photos_out")
-            img_paths = sorted([os.path.join(input_dir, f) for f in os.listdir(input_dir) if f.lower().endswith(EXTENSIONS)])
-            if not img_paths: return
+            paths = sorted(os.path.join(input_dir, f) for f in os.listdir(input_dir)
+                           if f.lower().endswith(EXTENSIONS))
+            failures = []
+            img_paths = list(readable_headers(paths, failures))
+            if not img_paths:
+                print("\n".join(failures) or "未找到图片 / No images found")
+                return
 
             # 1. 胶片手动匹配与元数据预提取
             sample_data = self.meta.get_data(img_paths[0])
@@ -53,7 +62,9 @@ class ContactSheetPro:
             result = self.generate(input_dir, output_dir, format=key, manual_film=user_keyword,
                                    orientation=orientation, emulsion_number=input("乳剂号 / Emulsion: ").strip(),
                                    progress_callback=print)
-            if not result["success"]:
+            if result["partial"]:
+                print(result["message"])
+            elif not result["success"]:
                 raise ValueError(result["message"])
             return result
         except Exception as e:
@@ -90,17 +101,24 @@ class ContactSheetPro:
         Returns:
             {
                 'success': bool,
+                'partial': bool,
+                'errors': list[str],
+                'output_paths': list[str],
                 'output_path': str,
                 'layout_detected': str,
                 'frames_count': int,
                 'message': str
             }
         """
+        pages = []
+        errors = []
+        saved = 0
+        layout_key = ""
+
+        def _t(zh_text, en_text):
+            return zh_text if lang == "zh" else en_text
+
         try:
-            # EN: Localized message helper / CN: 本地化消息助手
-            def _t(zh_text, en_text):
-                return zh_text if lang == "zh" else en_text
-            
             # EN: Map long format names to short renderer keys / CN: 将长格式名映射到短渲染器key
             format_map = {
                 "6x6": "66",
@@ -118,15 +136,11 @@ class ContactSheetPro:
                 progress_callback(_t("正在扫描文件...", "Scanning files..."))
             
             # EN: Get image paths / CN: 获取图片路径
-            raw_imgs = [os.path.join(input_dir, f) for f in os.listdir(input_dir) if f.lower().endswith(EXTENSIONS)]
+            paths = (os.path.join(input_dir, name) for name in sorted(os.listdir(input_dir))
+                     if name.lower().endswith(EXTENSIONS))
+            raw_imgs = list(readable_headers(paths, errors))
             if not raw_imgs:
-                return {
-                    'success': False,
-                    'output_path': '',
-                    'layout_detected': '',
-                    'frames_count': 0,
-                    'message': _t("未找到图片", "No images found")
-                }
+                raise ValueError(_t("未找到可读取的图片", "No readable images"))
 
             # EN: Apply sorting / CN: 执行排序
             if sort_method == "date":
@@ -138,21 +152,12 @@ class ContactSheetPro:
                     try:
                         d = self.meta.get_data(path)
                         return (d.get("DateTime", "9999:99:99 99:99:99"), path)
-                    except:
+                    except PHOTO_ERRORS:
                         return ("9999:99:99 99:99:99", path)
                 img_paths = sorted(raw_imgs, key=get_date_key, reverse=reverse)
             else:
                 # EN: Default sorting by filename / CN: 默认按文件名排序
                 img_paths = sorted(raw_imgs, reverse=reverse)
-            if not img_paths:
-                return {
-                    'success': False,
-                    'output_path': '',
-                    'layout_detected': '',
-                    'frames_count': 0,
-                    'message': _t("未找到图片", "No images found")
-                }
-            
             if progress_callback:
                 progress_callback(_t(f"找到 {len(img_paths)} 张图片", f"Found {len(img_paths)} images"))
             
@@ -199,57 +204,60 @@ class ContactSheetPro:
             if capacity < 1:
                 raise ValueError("索引页容量必须大于零")
             os.makedirs(output_dir, exist_ok=True)
-            pages = []
             for start in range(0, len(img_paths), capacity):
                 # EN: 3. Render canvas / CN: 3. 渲染画布
                 if progress_callback:
                     progress_callback(_t("正在渲染索引页...", "Rendering contact sheet..."))
 
-                # EN: Pass emulsion_number to prepare_canvas to avoid input() in GUI mode / CN: 传递乳剂号到prepare_canvas避免GUI模式下的input()
-                canvas, user_emulsion = renderer.prepare_canvas(
-                    cfg.get("canvas_w", 4800),
-                    cfg.get("canvas_h", 6000),
-                    emulsion_number=emulsion_number
-                )
-
-                # EN: Pass orientation to render for 645 format to avoid input() in GUI mode / CN: 传递方向参数给645画幅渲染器避免GUI模式下的input()
-                canvas = renderer.render(
-                    canvas,
-                    img_paths[start:start + capacity],
-                    cfg,
-                    self.meta,
-                    user_emulsion,
-                    sample_data=sample_data,
-                    orientation=orientation,
-                    show_date=show_date,
-                    show_exif=show_exif
-                )
-
-                suffix = f"_{len(pages)+1:03}" if len(img_paths) > capacity else ""
-                dest = os.path.join(output_dir, f"ContactSheet_{layout_key}{suffix}.jpg")
-                filename, _ = save_jpeg(canvas, dest)
-                pages.append(os.path.join(output_dir, filename))
+                batch = img_paths[start:start + capacity]
+                while batch:
+                    canvas, user_emulsion = renderer.prepare_canvas(
+                        cfg.get("canvas_w", 4800), cfg.get("canvas_h", 6000),
+                        emulsion_number=emulsion_number
+                    )
+                    suffix = f"_{len(pages)+1:03}" if len(img_paths) > capacity else ""
+                    dest = os.path.join(output_dir, f"ContactSheet_{layout_key}{suffix}.jpg")
+                    with canvas:
+                        try:
+                            rendered = renderer.render(
+                                canvas, batch, cfg, self.meta, user_emulsion,
+                                sample_data=sample_data, orientation=orientation,
+                                show_date=show_date, show_exif=show_exif
+                            )
+                        except PhotoReadError as exc:
+                            if exc.path not in batch:
+                                raise
+                            errors.append(str(exc))
+                            batch.remove(exc.path)
+                            continue
+                        filename, _ = save_jpeg(rendered, dest)
+                    saved += len(batch)
+                    pages.append(os.path.join(output_dir, filename))
+                    break
+                if not batch:
+                    continue
                 if progress_callback:
                     progress_callback(_t(f"已保存至 {pages[-1]}", f"Saved to {pages[-1]}"))
 
-            return {
-                'success': True,
-                'output_path': pages[0],
-                'output_paths': pages,
-                'layout_detected': layout_key,
-                'frames_count': len(img_paths),
-                'message': _t("成功", "Success")
-            }
-            
-        except Exception as e:
-            import traceback
-            return {
-                'success': False,
-                'output_path': '',
-                'layout_detected': '',
-                'frames_count': 0,
-                'message': f"{_t('错误', 'Error')}: {e}\n{traceback.format_exc()}"
-            }
+        except Exception as exc:
+            logging.getLogger(__name__).exception("Contact sheet failed")
+            errors.append(f"{_t('错误', 'Error')}: {exc}")
+
+        message = _t("成功", "Success")
+        if errors:
+            message = _t(f"已保存 {len(pages)} 页，共 {saved} 张", f"Saved {len(pages)} pages, {saved} frames")
+            message += "\n" + "\n".join(errors)
+        return {
+            "success": not errors,
+            "partial": bool(pages and errors),
+            "errors": errors,
+            "output_path": pages[0] if pages else "",
+            "output_paths": pages,
+            "layout_detected": layout_key,
+            "frames_count": saved,
+            "message": message,
+        }
+
 
 if __name__ == "__main__":
     ContactSheetPro().run()

@@ -18,21 +18,21 @@ class BaseFilmRenderer:
         # A. EN: Standard Font / CN: 标准字体
         try:
             self.font = ImageFont.truetype(font_path, font_size)
-        except:
+        except (OSError, ValueError):
             self.font = ImageFont.load_default()
 
         # B. EN: Metadata Font (Seven Segment) / CN: 元数据字体 (数码管)
         seg_path = os.path.join(base_path, "assets", "fonts", "LiquidCrystal-Bold.otf")
         try:
             self.seg_font = ImageFont.truetype(seg_path, 40)
-        except:
+        except (OSError, ValueError):
             self.seg_font = self.font
 
         # C. EN: Edge Marking Font (LED Dot-Matrix) / CN: 侧边喷码字体 (点阵)
         led_path = os.path.join(base_path, "assets", "fonts", "consola.ttf")
         try:
             self.led_font = ImageFont.truetype(led_path, 48)
-        except:
+        except (OSError, ValueError):
             print(f"CN: [!] 未找到喷码字体: {led_path}, 将回退。")
             self.led_font = self.font
 
@@ -40,7 +40,7 @@ class BaseFilmRenderer:
         led_dot_path = os.path.join(base_path, "assets", "fonts", "LED Dot-Matrix1.ttf")
         try:
             self.led_dot_font = ImageFont.truetype(led_dot_path, 40)
-        except:
+        except (OSError, ValueError):
             print(f"CN: [!] 未找到 LED Dot-Matrix1 字体: {led_dot_path}, 将回退到数码管字体。")
             self.led_dot_font = self.seg_font
 
@@ -48,7 +48,7 @@ class BaseFilmRenderer:
         into_dot_path = os.path.join(base_path, "assets", "fonts", "intodotmatrix.ttf")
         try:
             self.into_dot_font = ImageFont.truetype(into_dot_path, 40)
-        except:
+        except (OSError, ValueError):
             print(f"CN: [!] 未找到 IntoDotMatrix 字体: {into_dot_path}, 将回退到 LED Dot-Matrix1。")
             self.into_dot_font = self.led_dot_font
 

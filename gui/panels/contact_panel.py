@@ -1,5 +1,6 @@
 from gui.components.dispatch import Dispatcher
-from gui.components.split_view import SplitView, ResizeTimer
+from gui.components.split_view import ResizeTimer, SplitView
+
 # gui/panels/contact_panel.py
 """
 EN: Contact Sheet panel for GUI (tkinter version)
@@ -7,20 +8,21 @@ CN: 底片索引 GUI 面板（tkinter版本）
 """
 
 import os
-from core.io.photos import EXTENSIONS
-import sys
 import platform
 import subprocess
+import sys
 import threading
+import tkinter as tk
+from tkinter import filedialog, messagebox, scrolledtext
+
+import ttkbootstrap as ttk
+from ttkbootstrap.constants import *
+
+from core.io.photos import EXTENSIONS
+from core.metadata import MetadataHandler
 from gui import palette
 from gui.components.film_controls import FilmControls
 from gui.display import px
-import tkinter as tk
-import ttkbootstrap as ttk
-from ttkbootstrap.constants import *
-from tkinter import filedialog, messagebox
-from tkinter import scrolledtext
-from core.metadata import MetadataHandler
 
 
 class ContactPanel:
@@ -303,11 +305,9 @@ class ContactPanel:
                 
                 # EN: Auto-detect format from first image / CN: 从第一张照片自动检测画幅
                 self.detect_and_set_format(photos_in)
-        except Exception as e:
-            # EN: Auto-detection failed, log to GUI / CN: 自动检测失败，记录到GUI
-            # Note: This runs during init, log widget may not be ready yet, so silent fail is OK
-            pass
-    
+        except (OSError, ValueError, tk.TclError) as exc:
+            self.log(str(exc))
+
     def detect_and_set_format(self, folder):
         """
         EN: Detect format from first image in folder
@@ -513,7 +513,11 @@ class ContactPanel:
             messagebox.showwarning(title, msg)
             return
         
-        files = [f for f in os.listdir(input_folder) if f.lower().endswith(EXTENSIONS)]
+        try:
+            files = [f for f in os.listdir(input_folder) if f.lower().endswith(EXTENSIONS)]
+        except OSError as exc:
+            messagebox.showerror("错误" if self.lang == "zh" else "Error", str(exc))
+            return
         if not files:
             title = "警告" if self.lang == "zh" else "Warning"
             msg = "输入文件夹中没有图片" if self.lang == "zh" else "No images in input folder"
@@ -543,7 +547,6 @@ class ContactPanel:
         else:
             working_dir = os.getcwd()
         output_folder = os.path.join(working_dir, "photos_out")
-        os.makedirs(output_folder, exist_ok=True)
         
         # EN: UI state / CN: UI状态
         self.log_text.config(state="normal")
@@ -633,9 +636,10 @@ class ContactPanel:
                 progress_callback=progress_update
             )
             
-            if result['success']:
+            if result['output_paths']:
                 progress_update(f"{len(result['output_paths'])} 页 / pages · {result['frames_count']} 张 / frames")
-                self.ui.post(self.on_generation_complete, result["output_paths"])
+                self.ui.post(self.on_generation_complete, result["output_paths"],
+                             result["message"] if result["partial"] else "")
             else:
                 self.ui.post(lambda msg=result['message']: self.on_generation_error(msg))
                 
@@ -644,7 +648,7 @@ class ContactPanel:
             error_msg = f"{str(e)}\n\n{traceback.format_exc()}"
             self.ui.post(lambda msg=error_msg: self.on_generation_error(msg))
     
-    def on_generation_complete(self, pages):
+    def on_generation_complete(self, pages, warning=""):
         """
         EN: Handle generation completion
         CN: 生成完成回调
@@ -657,6 +661,11 @@ class ContactPanel:
         self.progress.pack_forget()
         self.generate_button.config(state="normal")
         
+        if warning:
+            self.log(warning)
+            title = "部分完成" if self.lang == "zh" else "Partially completed"
+            messagebox.showwarning(title, "\n".join(warning.splitlines()[:6]))
+            return
         self.log("\n✓ " + "="*50)
         msg1 = "✓ 生成完成！" if self.lang == "zh" else "✓ Generation complete!"
         msg2 = f"✓ 输出文件：{os.path.basename(result_path)}" if self.lang == "zh" else f"✓ Output: {os.path.basename(result_path)}"

@@ -1,12 +1,15 @@
 # core/metadata.py
+import json
 import os
 import sys
-import json
+from math import isfinite
+
 import exifread
-from core.io import photos  # 注册 HEIF 解码器
-from fractions import Fraction
 from PIL import Image
+
+from core.io import photos  # 注册 HEIF 解码器
 from utils.config_manager import config_manager
+
 
 class MetadataHandler:
     def __init__(self, layout_config='layouts.json', films_config='films.json', contact_config='contact_layouts.json'):
@@ -142,13 +145,13 @@ class MetadataHandler:
                 with open(img_path, "rb") as f:
                     tags = exifread.process_file(f, details=False)
             else:
-                with Image.open(img_path) as image:
+                with photos.DECODE_SLOTS, Image.open(img_path) as image:
                     if image.format == "PNG":
                         image.load()
                     raw = image.info.get("exif", b"")
                     if raw:
                         tags = exifread.process_file(BytesIO(raw.removeprefix(b"Exif\x00\x00")), details=False)
-        except (ValueError, IndexError, KeyError, TypeError, OSError):
+        except (ValueError, IndexError, KeyError, TypeError, OSError, ArithmeticError, SyntaxError):
             # 某些扫描件只有像素数据，仍允许后续正常解码。
             tags = {}
 
@@ -156,17 +159,24 @@ class MetadataHandler:
         make = str(tags.get('Image Make', 'Unknown'))
         model = str(tags.get('Image Model', 'Unknown'))
         lens = str(tags.get('EXIF LensModel', 'Unknown Lens'))
-        f_num = tags.get('EXIF FNumber')
-        aperture_str = str(float(f_num.values[0])) if f_num else None
-        expo = tags.get('EXIF ExposureTime')
-        shutter_str = str(expo.values[0]) if expo else None
-        focal = tags.get('EXIF FocalLength')
-        focal_val = float(focal.values[0].num) / float(focal.values[0].den) if focal else 0
-        focal_str = f"{int(focal_val)}mm" if focal_val > 0 else None
-        dt = tags.get('EXIF DateTimeOriginal') #or tags.get('Image DateTime')
-        dt_str = str(dt.values) if dt else ""
-        iso = tags.get('EXIF ISOSpeedRatings')
-        iso_str = str(iso.values[0]) if iso else ""
+        def first_value(key, *, numeric=False):
+            try:
+                value = tags[key].values[0]
+                if numeric:
+                    number = float(value)
+                    return number if isfinite(number) and number > 0 else None
+                return str(value)
+            except (IndexError, KeyError, AttributeError, TypeError, ValueError, ArithmeticError):
+                return None
+
+        aperture = first_value("EXIF FNumber", numeric=True)
+        aperture_str = str(aperture) if aperture is not None else None
+        shutter_str = first_value("EXIF ExposureTime")
+        focal_val = first_value("EXIF FocalLength", numeric=True)
+        focal_str = f"{int(focal_val)}mm" if focal_val else None
+        dt = tags.get("EXIF DateTimeOriginal")
+        dt_str = str(getattr(dt, "values", "") or "")
+        iso_str = first_value("EXIF ISOSpeedRatings") or ""
 
         # --- [核心逻辑修复] 三级识别引擎 ---
         display_film = ""
@@ -249,13 +259,14 @@ class MetadataHandler:
 
 
     def detect_batch_layout(self, img_paths):
-        with Image.open(img_paths[0]) as img:
+        failures = []
+        first = next(photos.readable_headers(img_paths, failures), None)
+        if first is None:
+            raise ValueError(failures[0] if failures else "No images found")
+        with Image.open(first) as img:
             w, h = img.size
-            if img.getexif().get(274) in (5, 6, 7, 8):
-                w, h = h, w
             ratio = max(w, h) / min(w, h)
-            is_portrait = h > w
-        
+
         # EN: Map aspect ratio to layout name / CN: 将宽高比映射到布局名称
         if 0.95 <= ratio <= 1.05:
             return "6x6"

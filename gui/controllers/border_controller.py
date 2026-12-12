@@ -5,18 +5,23 @@ CN: 边框处理逻辑控制器
 """
 
 import os
-from core.io.photos import EXTENSIONS
 import sys
 import threading
-import json
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
 from PIL import Image
+
+from core.io.photos import EXTENSIONS
 from core.metadata import MetadataHandler
+from core.preset_validation import normalize
 from core.renderer import FilmRenderer
 from core.utils.bootstrapper import bootstrap_logos
+from gui.controllers.batch_state import BatchState
 from utils.config_manager import config_manager
 
-from gui.controllers.batch_state import BatchState
+from . import preset_store
+
 
 class BorderController:
     """
@@ -43,7 +48,6 @@ class BorderController:
         self.layout_config = self.load_layout_config()
         
         # User settings for presets (Persistence)
-        self._preset_load_error = None
         self.user_settings_path = os.path.join(config_manager.config_dir, "user_presets.json")
         self.user_presets = self._load_user_presets()
         
@@ -114,7 +118,7 @@ class BorderController:
         sync_keys = [
             'left_px', 'right_px', 'top_px', 'bottom_px', 
             'font_scale', 'font_sub_px', 'font_v_offset', 'font_spacing',
-            'font_main_path', 'font_sub_path',
+            'font_main_path', 'font_sub_path', 'title_offsets',
             'theme', 'branding', 'camera_logo', 'auto_detect', 'film_combo', 'sync_lr',
             'target_ratio', 'framing', 'mode', 'v_offset', 'h_offset'
         ]
@@ -188,7 +192,7 @@ class BorderController:
             if not minimum <= value <= (4500 if margin else 1500):
                 raise ValueError(f"{field} 超出可用范围")
             data["layout"][key] = value / 4500
-        for key in ("font_main_path", "font_sub_path", "font_v_offset", "target_ratio", "framing"):
+        for key in ("font_main_path", "font_sub_path", "font_v_offset", "target_ratio", "framing", "title_offsets"):
             if key in cfg:
                 data[key] = cfg[key]
         aliases = {"Lens": "LensModel", "Shutter": "ExposureTimeStr", "Aperture": "FNumber"}
@@ -331,8 +335,8 @@ class BorderController:
                     if f.lower().endswith(('.ttf', '.otf', '.ttc')):
                         fonts.append(f)
             # fonts.sort() # Keep LEICA-1050 at top
-        except:
-            pass
+        except OSError as exc:
+            self.log(str(exc))
         return fonts
 
     def get_asset_status_msg(self, film_list_len):
@@ -342,7 +346,7 @@ class BorderController:
             logo_dir = bootstrap_logos()
             if os.path.exists(logo_dir):
                 logo_count = len([f for f in os.listdir(logo_dir) if f.lower().endswith(('.svg', '.png'))])
-        except: pass
+        except OSError: pass
         
         msg_film = f"CN: 已加载 {film_list_len} 种虚拟胶片资料 / EN: Loaded {film_list_len} film profiles"
         msg_logo = f"CN: 已同步 {logo_count} 款相机品牌图标 / EN: Synced {logo_count} camera logos"
@@ -351,30 +355,19 @@ class BorderController:
     # --- User Presets Persistence ---
 
     def _load_user_presets(self):
-        default = {"border": {}, "metadata": {}, "films": {}}
-        if os.path.exists(self.user_settings_path):
-            try:
-                with open(self.user_settings_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    if isinstance(data, dict) and all(isinstance(data.get(k, {}), dict) for k in default):
-                        return {**default, **data}
-                    raise ValueError("Invalid preset structure")
-            except (ValueError, OSError) as exc:
-                self._preset_load_error = str(exc)
-                self.log(str(exc))
-        return default
-
-    def _save_user_presets(self):
         try:
-            if self._preset_load_error:
-                raise OSError(f"无法读取原预设，已停止写入 {self.user_settings_path}: {self._preset_load_error}")
-            temporary = self.user_settings_path + ".tmp"
-            with open(temporary, "w", encoding="utf-8") as f:
-                json.dump(self.user_presets, f, indent=4, ensure_ascii=False)
-            os.replace(temporary, self.user_settings_path)
-        except Exception as e:
-            self.user_presets = self._load_user_presets()
-            self.log(f"CN: [!] 无法保存用户预设: {e}")
+            return preset_store.load(Path(self.user_settings_path))
+        except OSError as exc:
+            self.log(str(exc))
+            return preset_store.empty_presets()
+
+    def _update_preset(self, group, name, value):
+        try:
+            self.user_presets = preset_store.update(
+                Path(self.user_settings_path), self.user_presets, group, name, value
+            )
+        except OSError as exc:
+            self.log(f"无法保存用户预设 / Cannot save preset: {exc}")
             raise
 
     def save_film(self, name):
@@ -384,40 +377,28 @@ class BorderController:
         if any(name.casefold() in (label.casefold(), stock.casefold())
                for label, stock in self.load_film_library()):
             raise ValueError("胶片已存在 / Film already exists")
-        self.user_presets["films"][name] = {}
-        self._save_user_presets()
+        self._update_preset("films", name, {})
 
     def delete_film(self, name):
-        if name in self.user_presets["films"]:
-            del self.user_presets["films"][name]
-            self._save_user_presets()
-
+        self._update_preset("films", name, None)
 
     def get_border_presets(self):
-        return self.user_presets.get("border", {})
+        return self.user_presets["border"]
 
     def add_border_preset(self, name, params):
-        if "border" not in self.user_presets: self.user_presets["border"] = {}
-        self.user_presets["border"][name] = params
-        self._save_user_presets()
+        self._update_preset("border", name, params)
 
     def delete_border_preset(self, name):
-        if name in self.user_presets.get("border", {}):
-            del self.user_presets["border"][name]
-            self._save_user_presets()
+        self._update_preset("border", name, None)
 
     def get_metadata_presets(self):
-        return self.user_presets.get("metadata", {})
+        return self.user_presets["metadata"]
 
     def add_metadata_preset(self, name, data):
-        if "metadata" not in self.user_presets: self.user_presets["metadata"] = {}
-        self.user_presets["metadata"][name] = data
-        self._save_user_presets()
+        self._update_preset("metadata", name, data)
 
     def delete_metadata_preset(self, name):
-        if name in self.user_presets.get("metadata", {}):
-            del self.user_presets["metadata"][name]
-            self._save_user_presets()
+        self._update_preset("metadata", name, None)
 
     def save_ui_state(self, path, cfg):
         """EN: Save UI DTO state into BatchState / CN: 将纯数据 DTO 存入 BatchState"""
@@ -461,7 +442,8 @@ class BorderController:
     def load_border_preset(self, name):
         """EN: Apply saved border preset / CN: 应用保存的边框预设"""
         presets = self.get_border_presets()
-        return presets.get(name)
+        data = presets.get(name)
+        return normalize(data) if isinstance(data, dict) else None
 
     def save_metadata_preset(self, name, cfg):
         from copy import deepcopy
@@ -482,10 +464,17 @@ class BorderController:
         if "exif" in data:
             if not isinstance(data["exif"], dict):
                 return None
-            return {k: data[k] for k in ("exif", "mode", "auto_detect", "film_combo") if k in data}
+            clean = normalize({k: data[k] for k in ("exif", "mode", "auto_detect", "film_combo") if k in data})
+            for key in ("Shutter", "Aperture", "ISO"):
+                if clean["exif"].get(key):
+                    try:
+                        self._exposure_value(key, clean["exif"][key])
+                    except (ValueError, TypeError, OverflowError):
+                        return None
+            return clean
         # Earlier versions saved only the camera and lens, with lowercase keys.
         return {"exif": {k: data[k.lower()] for k in ("Make", "Model", "Lens")
-                         if k.lower() in data}}
+                         if isinstance(data.get(k.lower()), str)}}
 
     def get_layout_from_aspect(self, img_path):
         """EN: Reset border paddings dynamically matching aspect from layouts.json / CN: 根据 layouts.json 最佳配置动态计算边框"""
@@ -605,7 +594,7 @@ class BorderController:
                     "font_sub_px": int(default_entry.get("font_sub_scale", 0.0249) * ref),
                     "font_spacing": 180
                 }
-        except:
+        except (TypeError, ValueError, AttributeError, OverflowError):
             pass
         return {
             "left_px": 180,

@@ -11,7 +11,7 @@ class FilmSimulator:
         # CN: Consolas 字体能很好地模拟胶片边缘那种工业感点阵喷码
         try:
             self.font = ImageFont.truetype("consola.ttf", 40)
-        except:
+        except OSError:
             self.font = ImageFont.load_default()
         
         # EN: Signature Fujifilm Amber-Orange (Translucent)

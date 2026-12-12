@@ -74,7 +74,7 @@ class LogoFinder:
                             # EN: Also allow if model is contained and brand matches
                             if make_u in f_up and clean_model in _norm(f_up):
                                 return os.path.join(l_dir, f)
-                except:
+                except OSError:
                     pass
             
             # 2. EN: Try brand match (MAKE.svg or MAKE.png)
@@ -107,7 +107,7 @@ class LogoFinder:
                         # CN: 安全检查：如果包含下划线或横杠且不是纯品牌，可能误中其他型号
                         if ("_" not in f and "-" not in f) or f_up.startswith(make_u + "_LOGO") or f_up.startswith(make_u + "-LOGO"):
                             return os.path.join(l_dir, f)
-            except:
+            except OSError:
                 pass
                 
         return None

@@ -109,6 +109,7 @@ class GuiTests(unittest.TestCase):
         self.assertTrue(panel.camera_logo_var.get())
         panel.on_thumbnail_click(a)
         self.assertFalse(panel.camera_logo_var.get())
+        self.check_title_drag(panel, wait_for, a, b)
         self.check_free_frame(panel, wait_for, a, b)
         panel.target_ratio_var.set("4:5")
         wait_for(lambda: panel.composer.axes[1])
@@ -202,6 +203,57 @@ class GuiTests(unittest.TestCase):
         self.assertNotIn("G2 kit", ctrl.get_metadata_presets())
         self.assertNotIn(("Film 23", "Film 23"), window.contact_panel.film_list)
         self.assertFalse(errors)
+
+    def check_title_drag(self, panel, wait_for, a, b):
+        titles = panel.composer.titles
+        canvas = panel.preview_canvas
+        panel.exif_make_var.set("CONTAX")
+        panel.exif_model_var.set("G2")
+        panel.exif_lens_var.set("Planar 45mm F2")
+        panel.on_params_changed()
+
+        def ready():
+            wait_for(lambda: len(titles.layers) == 2 and not panel.preview_after_id
+                     and not panel._is_loading_preview and canvas.bbox("photo"))
+            titles.transform()
+
+        def center(key):
+            l, t, r, bottom = titles.rects[key]
+            return round((l+r)/2), round((t+bottom)/2)
+
+        ready()
+        margins = panel.composer.geometry_data["actual"]
+        for tick, key, dx in ((10000, "main", -45), (11000, "sub", 45)):
+            x, y = center(key)
+            canvas.event_generate("<Button-1>", x=x, y=y, time=tick)
+            self.assertEqual(titles.active, key)
+            canvas.event_generate("<B1-Motion>", x=x+dx, y=y+2)
+            self.assertFalse(panel.preview_after_id)
+            canvas.event_generate("<ButtonRelease-1>", x=x+dx, y=y+2, time=tick+100)
+            ready()
+            self.assertAlmostEqual(center(key)[0], x+dx, delta=2)
+            self.assertEqual(panel.title_offsets[key][1], 0)
+            self.assertEqual(margins, panel.composer.geometry_data["actual"])
+        saved = dict(panel.title_offsets)
+        panel.on_thumbnail_click(b)
+        self.assertFalse(panel.title_offsets)
+        panel.on_thumbnail_click(a)
+        ready()
+        self.assertEqual(saved, panel.title_offsets)
+        x, y = center("main")
+        canvas.event_generate("<Button-1>", x=x, y=y, time=12000)
+        canvas.event_generate("<B1-Motion>", x=x, y=y-30)
+        titles.cancel()
+        self.assertEqual(saved, panel.title_offsets)
+        self.assertFalse(canvas.find_withtag("title_layer"))
+        for tick in (13000, 13100):
+            canvas.event_generate("<Button-1>", x=x, y=y, time=tick)
+            canvas.event_generate("<ButtonRelease-1>", x=x, y=y, time=tick+10)
+        ready()
+        self.assertEqual(panel.title_offsets, {"sub": saved["sub"]})
+        panel.reset_titles.invoke()
+        ready()
+        self.assertFalse(panel.title_offsets)
 
     def check_free_frame(self, panel, wait_for, a, b):
         canvas, composer = panel.preview_canvas, panel.composer

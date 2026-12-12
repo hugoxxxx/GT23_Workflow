@@ -63,7 +63,7 @@ class TextAdjuster:
                     return ImageFont.truetype(font_path, size, index=0)
                 return ImageFont.truetype(font_path, size)
             return ImageFont.load_default()
-        except:
+        except (ValueError, OSError, TypeError):
             return ImageFont.load_default()
 
     @staticmethod

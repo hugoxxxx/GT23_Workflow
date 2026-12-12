@@ -1,13 +1,15 @@
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
+
 from apps.contact_sheet import ContactSheetPro
-from gui.controllers.border_controller import BorderController
 from core.io.saver import save_jpeg
+from gui.controllers.border_controller import BorderController
 
 
 class WorkflowTests(unittest.TestCase):
@@ -60,6 +62,92 @@ class WorkflowTests(unittest.TestCase):
             c.save_film("C")
         self.assertEqual(path.read_bytes(), b"{")
 
+    def test_broken_exif_fields_are_isolated(self):
+        from types import SimpleNamespace
+
+        path = self.add("exif.jpg")
+        tags = {"EXIF FNumber": SimpleNamespace(values=[]),
+                "EXIF FocalLength": SimpleNamespace(values=["1/0"]),
+                "EXIF ISOSpeedRatings": SimpleNamespace(values=[200])}
+        with patch("core.metadata.exifread.process_file", return_value=tags):
+            data = self.ctrl.metadata_handler.get_data(path)
+        self.assertEqual(data["ISO"], "200")
+        self.assertIsNone(data["FNumber"])
+
+    def test_concurrent_presets_and_stale_delete(self):
+        first = self.ctrl
+        second = BorderController()
+        self.addCleanup(second.preview_pool.shutdown)
+        for ctrl in (first, second):
+            ctrl.user_settings_path = str(self.root / "shared.json")
+            ctrl.user_presets = ctrl._load_user_presets()
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            futures = [workers.submit(c.save_film, name)
+                       for c, name in ((first, "Film A"), (second, "Film B"))]
+            for future in futures:
+                future.result()
+        self.assertEqual(set(first._load_user_presets()["films"]), {"Film A", "Film B"})
+        first.save_border_preset("p", {"left_px": 0})
+        second.user_presets = second._load_user_presets()
+        first.save_border_preset("p", {"left_px": 20})
+        with self.assertRaises(OSError):
+            second.delete_border_preset("p")
+        self.assertEqual(first._load_user_presets()["border"]["p"]["left_px"], 20)
+
+    def test_invalid_nested_preset(self):
+        ctrl = self.ctrl
+        path = self.add("title.jpg")
+        ctrl.user_settings_path = str(self.root / "presets.json")
+        ctrl.user_presets = ctrl._load_user_presets()
+        raw = dict(title_offsets={"main": [1], "sub": [0.1, 0]}, left_px="nan",
+                   right_px=0, camera_logo={}, exif=None)
+        ctrl.save_border_preset("bad", raw)
+        self.assertEqual(ctrl.load_border_preset("bad"),
+                         {"title_offsets": {"sub": (0.1, 0)}, "right_px": 0})
+        for broken in (None, {"main": [1]}, {"sub": ["x", 0]}, {"main": [float("inf"), 0]}):
+            cfg = {"title_offsets": broken, "exif": {"Make": "Contax", "Model": "G2"}}
+            preview, _ = ctrl._render(path, cfg, None, [], 0, 1, (0, 1))
+            preview.close()
+        ctrl.add_metadata_preset("bad", {"exif": {"Shutter": "1/0"}})
+        self.assertIsNone(ctrl.load_metadata_preset("bad"))
+
+    def test_sheet_bad_header_and_truncated_pixels(self):
+        (self.src / "00.jpg").write_bytes(b"bad")
+        sheet = ContactSheetPro()
+        args = dict(input_dir=self.src, output_dir=self.output, format="6x6", emulsion_number="123")
+        result = sheet.generate(**args)
+        self.assertFalse(result["partial"])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["output_paths"], [])
+        broken = Path(self.add("01.jpg", size=(512, 512)))
+        broken.write_bytes(broken.read_bytes()[:-500])
+        self.add("02.jpg")
+        self.assertEqual(sheet.meta.detect_batch_layout(sorted(self.src.iterdir())), "6x6")
+        result = sheet.generate(**args)
+        self.assertTrue(result["partial"], result)
+        self.assertFalse(result["success"])
+        self.assertEqual(result["frames_count"], 1)
+        self.assertTrue(Path(result["output_path"]).is_file())
+        self.assertIn("00.jpg", result["message"])
+        self.assertIn("01.jpg", result["message"])
+
+    def test_sheet_later_save_failure(self):
+        for i in range(13):
+            self.add(f"{i:02}.jpg", size=(64, 64))
+
+        def fail_second(canvas, dest):
+            if dest.endswith("002.jpg"):
+                raise PermissionError("second page")
+            return save_jpeg(canvas, dest)
+
+        with patch("apps.contact_sheet.save_jpeg", side_effect=fail_second):
+            result = ContactSheetPro().generate(self.src, self.output, format="6x6", emulsion_number="123")
+        self.assertTrue(result["partial"], result)
+        self.assertEqual(result["frames_count"], 12)
+        self.assertEqual(result["output_paths"], [result["output_path"]])
+        self.assertTrue(Path(result["output_path"]).is_file())
+        self.assertIn("second page", result["message"])
+
     def test_camera_title_text(self):
         from core.branding.lens_parser import LensParser
         for make, model, expected in (("Canon", "EOS R5", "CANON EOS R5"),
@@ -70,6 +158,33 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(LensParser.format_display_strings(data)[0], expected)
             self.assertEqual(LensParser.format_display_strings(dict(data, show_model=0))[0],
                              make.upper())
+
+    def test_title_offset_preview_and_export(self):
+        from core.branding.logo_finder import LogoFinder
+        path = self.add("titles.jpg", size=(900, 600))
+        logo = self.root / "badge.png"
+        Image.new("RGBA", (140, 40), "black").save(logo)
+        self.output.mkdir()
+        cfg = dict(export_edge=2048, exif=dict(Make="Contax", Model="G2", Lens="Planar"),
+                   title_offsets={"main": [-0.2, 0], "sub": [0.2, 0]})
+        with patch.object(LogoFinder, "find_logo_path", return_value=str(logo)):
+            preview, info = self.ctrl._render(path, cfg, None, [], 0, 1, (0, 1))
+            filename, _ = self.ctrl._render(path, cfg, self.output, [], 0, 1, (0, 1))
+        g = info["geometry"]
+        with Image.open(self.output / filename) as result:
+            self.assertEqual(result.size, g["output"])
+            scale = result.width / preview.width
+            for key, side in (("main", -1), ("sub", 1)):
+                layer = g["titles"][key]
+                x, y = layer["xy"]
+                self.assertGreater((x-layer["origin"][0])*side, 0)
+                w, h = layer["image"].size
+                def darkest(at):
+                    return result.crop(tuple(round(v*scale) for v in (at, y, at+w, y+h))).convert("L").getextrema()[0]
+                self.assertLess(darkest(x), 180)
+                self.assertGreater(darkest(layer["origin"][0]), 210)
+        _, pure = self.ctrl._render(path, dict(cfg, mode="pure"), None, [], 0, 1, (0, 1))
+        self.assertNotIn("titles", pure["geometry"])
 
     def test_camera_logo_switch(self):
         from core.branding.logo_finder import LogoFinder

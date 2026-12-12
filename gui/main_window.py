@@ -4,25 +4,27 @@ EN: Main window for GT23 Film Workflow GUI (tkinter version)
 CN: GT23 胶片工作流主窗口（tkinter版本）
 """
 
-import os
-import sys
 import locale
+import logging
+import os
 import platform
 import subprocess
-from gui import palette
-from gui.display import configure_display, px
-import webbrowser
+import sys
 import tkinter as tk
+import tkinter.messagebox as messagebox
+import webbrowser
+from tkinter import filedialog
+
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
 
+from gui import palette
+from gui.display import configure_display, px
 from gui.panels.border_panel import BorderPanel
 from gui.panels.contact_panel import ContactPanel
 from utils.asset_sync import sync_assets_async
-from version import get_version_string, __version__, __author__, __email__
-import tkinter.messagebox as messagebox
-from tkinter import filedialog
 from utils.config_manager import config_manager
+from version import __author__, __email__, __version__, get_version_string
 
 
 def detect_system_language():
@@ -35,23 +37,14 @@ def detect_system_language():
     """
     try:
         # EN: Try to get system locale / CN: 尝试获取系统区域设置
-        system_locale = locale.getdefaultlocale()[0]
-        if system_locale:
-            # EN: Check if locale starts with 'zh' (zh_CN, zh_TW, etc.) / CN: 检查是否为中文区域
-            if system_locale.startswith('zh'):
-                return "zh"
-        
-        # EN: Fallback: check LANG environment variable / CN: 回退方案：检查 LANG 环境变量
-        lang_env = os.environ.get('LANG', '')
-        if lang_env.startswith('zh'):
+        system_locale = locale.getlocale()[0] or ""
+        if system_locale.lower().startswith(("zh", "chinese")):
             return "zh"
-            
-    except Exception:
-        # EN: Language detection failed, silently fallback to default
-        # CN: 语言检测失败，静默回退到默认值
-        # Note: Silent fail is intentional - doesn't affect app functionality
-        pass
-    
+    except (ValueError, locale.Error) as exc:
+        logging.getLogger(__name__).debug("Locale detection failed: %s", exc)
+    if os.environ.get("LANG", "").lower().startswith("zh"):
+        return "zh"
+
     # EN: Default to English / CN: 默认为英文
     return "en"
 
@@ -129,8 +122,9 @@ class MainWindow:
                 
                 if messagebox.askyesno(title, msg):
                     self.sync_assets_command()
-        except Exception:
-            pass
+        except (OSError, tk.TclError) as exc:
+            logging.getLogger(__name__).warning("Asset check failed: %s", exc)
+
     def setup_menu(self):
         """
         EN: Create menu bar

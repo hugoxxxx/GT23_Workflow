@@ -138,7 +138,7 @@ class ExifGroup(ttk.Labelframe):
             def update_recursive(widget):
                 try:
                     widget.configure(state=state)
-                except:
+                except tk.TclError:
                     pass
                 for child in widget.winfo_children():
                     update_recursive(child)

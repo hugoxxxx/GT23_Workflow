@@ -1,27 +1,30 @@
+import concurrent.futures
+
 # gui/panels/border_panel.py
 import os
-from gui.components.dispatch import Dispatcher
-from gui.components.split_view import SplitView, ResizeTimer
-from gui.components.composition import Composition
-from gui.components.share_options import ShareOptions
-from core.io.photos import FILE_PATTERN
-import sys
 import platform
 import subprocess
+import sys
 import threading
-from gui import palette
-from gui.components.film_controls import FilmControls
-from gui.display import px
 import tkinter as tk
-import ttkbootstrap as ttk
-from ttkbootstrap.constants import *
-from tkinter import filedialog, messagebox, scrolledtext
-from PIL import Image, ImageTk
+from tkinter import filedialog, messagebox, scrolledtext, simpledialog
 
-from gui.components import ThumbnailStrip, ExifGroup, SettingsGroup, AestheticGroup
+import ttkbootstrap as ttk
+from PIL import Image, ImageTk
+from ttkbootstrap.constants import *
+
+from core.io.photos import FILE_PATTERN
+from core.preset_validation import title_offsets
+from gui import palette
+from gui.components import AestheticGroup, ExifGroup, SettingsGroup, ThumbnailStrip
+from gui.components.composition import Composition
+from gui.components.dispatch import Dispatcher
+from gui.components.film_controls import FilmControls
+from gui.components.share_options import ShareOptions
+from gui.components.split_view import ResizeTimer, SplitView
 from gui.controllers.border_controller import BorderController
-from tkinter import simpledialog
-import concurrent.futures
+from gui.display import px
+
 
 class BorderPanel:
     """
@@ -82,6 +85,7 @@ class BorderPanel:
         self.auto_detect_var = tk.BooleanVar(value=True)
         self.rotation_var = tk.IntVar(value=0)
         self.sync_lr_var = tk.BooleanVar(value=True)
+        self.title_offsets = {}
         self.camera_logo_var = tk.BooleanVar(value=True)
         self.use_lens_branding_var = tk.BooleanVar(value=True)
         
@@ -376,6 +380,9 @@ class BorderPanel:
         self.center_button = ttk.Button(self.rotation_frame, command=lambda: self.composer.move(0, 0),
                                         bootstyle="dark-outline")
         self.center_button.pack(side=LEFT, padx=6)
+        self.reset_titles = ttk.Button(self.rotation_frame, command=lambda: self.composer.titles.reset(),
+                                       bootstyle="dark-outline")
+        self.reset_titles.pack(side=LEFT, padx=3)
         self.preview_frame.pack(fill=BOTH, expand=YES)
         self.composer = Composition(self.left_frame, self)
         self.apply_all = ttk.Button(self.left_frame, command=self._sync_style, bootstyle="primary-outline")
@@ -435,6 +442,7 @@ class BorderPanel:
         if w <= 10 or h <= 10: return
         
         c = self.preview_canvas
+        self.composer.titles.cancel()
         self.composer.free.cancel()
         c.delete("guide")
         c.itemconfigure("photo", state="normal")
@@ -517,6 +525,7 @@ class BorderPanel:
         self.controller.lang = lang
         for tab, name in zip(self.tabs, ("构图", "信息", "文件与导出") if lang == "zh" else ("Frame", "Info", "Files")):
             tab.configure(text=name)
+        self.reset_titles.configure(text="标题复位" if lang == "zh" else "Reset titles")
         self.center_button.configure(text="位置归零" if lang == "zh" else "Center")
         self.log_button.configure(text="日志" if lang == "zh" else "Log")
         self._label_sync()
@@ -674,6 +683,7 @@ class BorderPanel:
             'framing': self.framing_var.get(),
             'font_spacing': self._get_int_safe(self.font_spacing_var, 0),
             'exif_global': bool(self.exif_global_var.get()),
+            'title_offsets': dict(self.title_offsets),
             'camera_logo': self.camera_logo_var.get(),
             'branding': bool(self.use_lens_branding_var.get()),
             'exif': {
@@ -723,6 +733,7 @@ class BorderPanel:
                 set_val(self.target_ratio_var, cfg['target_ratio'])
                 set_val(self.framing_var, cfg.get('framing', 'fit'))
             if 'font_spacing' in cfg: set_val(self.font_spacing_var, cfg['font_spacing'])
+            if 'title_offsets' in cfg: self.title_offsets = title_offsets(cfg['title_offsets'])
             if 'camera_logo' in cfg: set_val(self.camera_logo_var, cfg['camera_logo'])
             if 'branding' in cfg: set_val(self.use_lens_branding_var, cfg['branding'])
             
@@ -755,6 +766,7 @@ class BorderPanel:
         self.exif_group.fav_combo.set("")
         self._loading_state = True
         try:
+            self.title_offsets = {}
             cfg = self.controller.load_ui_state(path)
             if cfg and cfg.pop("_auto_layout", False):
                 cfg.update(self.controller.get_layout_from_aspect(path) or {})
@@ -851,7 +863,7 @@ class BorderPanel:
             msg = f"CN: 已成功将当前设置应用至 {count} 张具有相同画幅和旋转角度的图片 / EN: Successfully applied settings to {count} images with matching format and rotation"
             self.log(msg)
         else:
-            msg = f"CN: 未找到其他具有相同画幅和旋转角度的图片 / EN: No other images found with matching format and rotation"
+            msg = "CN: 未找到其他具有相同画幅和旋转角度的图片 / EN: No other images found with matching format and rotation"
             self.log(msg)
     
     def _on_ratio_changed_aesthetic(self, *args):
@@ -880,7 +892,7 @@ class BorderPanel:
             try:
                 # Some widgets like Labelframe might not have 'state' but their children do
                 child.configure(state=state)
-            except:
+            except (tk.TclError, ValueError, TypeError, OverflowError):
                 pass
             # Also recurse into sub-frames
             if child.winfo_children():
@@ -923,9 +935,9 @@ class BorderPanel:
             os.makedirs(output_folder, exist_ok=True)
             settings = {**self._get_config_from_ui(), **self.share.settings()}
             self.controller.start_batch_processing_from_dict(output_folder, settings, self.film_list)
-        except Exception as e:
+        except Exception:
             import traceback
-            self.parent.after(0, lambda msg=traceback.format_exc(): self.on_processing_error(msg))
+            self.parent.after(0, self.on_processing_error, traceback.format_exc())
 
     def _process_feedback(self, current, total, filename):
         percent = int((current / total) * 100)
@@ -981,13 +993,14 @@ class BorderPanel:
         try:
             val = var.get()
             return float(val) if val is not None else default
-        except: return default
+        except (tk.TclError, ValueError, TypeError, OverflowError):
+            return default
 
     def _get_int_safe(self, var, default=0):
         try:
             val = var.get()
             return int(float(val)) if val is not None and str(val).strip() != "" else default
-        except:
+        except (tk.TclError, ValueError, TypeError, OverflowError):
             return default
 
     # --- Persistence Logic / 持久化逻辑 ---
@@ -1020,6 +1033,7 @@ class BorderPanel:
     def on_apply_border_preset(self, name):
         cfg = self.controller.load_border_preset(name)
         if cfg:
+            self.title_offsets = {}
             self._apply_config_to_ui({k: v for k, v in cfg.items() if k not in ("rotation", "exif", "exif_global")})
             self.on_mode_changed()
         self.on_params_changed()
@@ -1083,7 +1097,7 @@ class BorderPanel:
             val = var.get()
             if isinstance(val, (float, str)):
                 var.set(int(float(val)))
-        except:
+        except (tk.TclError, ValueError, TypeError, OverflowError):
             pass
 
     def _sync_lr(self, source_var, target_var, *args):

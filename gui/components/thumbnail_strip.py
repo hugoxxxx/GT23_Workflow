@@ -1,5 +1,6 @@
+from core.io.photos import DECODE_SLOTS, PHOTO_ERRORS, share_rgb
 from gui.components.dispatch import Dispatcher
-from core.io.photos import share_rgb
+
 # gui/components/thumbnail_strip.py
 """
 EN: XHS-style horizontal thumbnail strip for image selection
@@ -7,13 +8,16 @@ CN: 小红书风格的水平样片导航条，用于图片选择
 """
 
 import os
+import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
+
+import ttkbootstrap as ttk
+from PIL import Image, ImageDraw, ImageOps, ImageTk
+from ttkbootstrap.constants import *
+
 from gui import palette
 from gui.display import px
-import tkinter as tk
-import ttkbootstrap as ttk
-from ttkbootstrap.constants import *
-from PIL import Image, ImageTk, ImageOps, ImageDraw
-from concurrent.futures import ThreadPoolExecutor
+
 
 class ThumbnailStrip(ttk.Frame):
     """
@@ -100,7 +104,6 @@ class ThumbnailStrip(ttk.Frame):
                  font=("Segoe UI", -px(self, 14)), foreground=palette.MUTED).pack()
 
     def _create_thumb_widget(self, path, index):
-        from PIL import ImageOps, ImageDraw
         path_norm = os.path.normcase(os.path.normpath(path))
         
         container = ttk.Frame(self.inner_frame, padding=2)
@@ -127,7 +130,9 @@ class ThumbnailStrip(ttk.Frame):
                 return
             try:
                 from PIL import ImageTk
-                with Image.open(path_norm) as img:
+                with DECODE_SLOTS, Image.open(path_norm) as img:
+                    if revision != self.revision:
+                        return
                     # EN: Force 1:1 Square Crop (Increased size) / CN: 强制 1:1 方型裁切 (增加尺寸)
                     img.draft("RGB", (180, 180))
                     img = ImageOps.fit(share_rgb(img), (self.thumb_size, self.thumb_size), Image.Resampling.LANCZOS)
@@ -146,16 +151,16 @@ class ThumbnailStrip(ttk.Frame):
                     # CN: 使用父框架's after() 安全更新 UI
                     def safe_update(pil_img=processed_img, target_lbl=lbl):
                         try:
-                            if target_lbl.winfo_exists():
+                            if revision == self.revision and target_lbl.winfo_exists():
                                 # EN: Create PhotoImage in MAIN thread
                                 # CN: 在主线程中创建 PhotoImage
                                 photo = ImageTk.PhotoImage(pil_img)
                                 self.thumbs[path_norm] = photo # EN: Persist reference / CN: 保持引用防止 GC
                                 target_lbl.configure(image=photo, text="")
-                        except Exception:
-                            pass
+                        except tk.TclError:
+                            return
                     self.ui.post(safe_update)
-            except (OSError, ValueError, Image.DecompressionBombError):
+            except PHOTO_ERRORS:
                 self.ui.post(lambda: lbl.configure(text="⚠", foreground=palette.ACCENT) if lbl.winfo_exists() else None)
 
         self.executor.submit(generate)

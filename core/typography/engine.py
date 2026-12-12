@@ -5,16 +5,27 @@
 import os
 import sys
 import time
-from fontTools.ttLib import TTFont
-from PIL import ImageFont, Image
+from functools import lru_cache
+
+from fontTools.ttLib import TTFont, TTLibError
+from PIL import Image, ImageFont
+
 
 class TypoEngine:
     """
     EN: Dedicated typography engine for kerning.
     CN: 排版引擎，专门处理字间距算法。
     """
-    _font_cache = {}  # EN: Cache for (path, size) -> (pil_font, ttfont)
-    _fallback_cache = {} # EN: Cache for fallback fonts
+    @staticmethod
+    @lru_cache(maxsize=32)
+    def _load_font(path, size):
+        if not path:
+            return ImageFont.load_default(), None
+        try:
+            index = 0 if path.lower().endswith(".ttc") else -1
+            return ImageFont.truetype(path, size), TTFont(path, fontNumber=index)
+        except (OSError, ValueError, TTLibError):
+            return ImageFont.load_default(), None
 
     @classmethod
     def _has_glyph(cls, ttfont, char):
@@ -25,24 +36,21 @@ class TypoEngine:
             for table in ttfont['cmap'].tables:
                 if ord(char) in table.cmap:
                     return True
-        except:
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, TTLibError, ArithmeticError):
             pass
         return False
 
     @classmethod
+    @lru_cache(maxsize=32)
     def _get_fallback_font(cls, size):
         # EN: Get a reliable fallback font (Garamond)
         # CN: 获取一个可靠的备用字体 (Garamond)
-        if size in cls._fallback_cache:
-            return cls._fallback_cache[size]
-        
         # EN: Defaulting to the built-in Garamond for fallback symbols
         fallback_path = cls._resolve_font_path("assets/fonts/gara.ttf")
         try:
             f = ImageFont.truetype(fallback_path, size)
-            cls._fallback_cache[size] = f
             return f
-        except:
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, TTLibError, ArithmeticError):
             return ImageFont.load_default()
 
     @staticmethod
@@ -58,7 +66,7 @@ class TypoEngine:
                     # EN: Conversion formula: (Units / EM) * FontSize
                     # CN: 转换公式：(Units / EM) * FontSize
                     return (kt[pair] / upm) * font_size
-        except: 
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, TTLibError, ArithmeticError):
             pass
         return 0
 
@@ -92,22 +100,7 @@ class TypoEngine:
         t0 = time.perf_counter()
         
         font_path = cls._resolve_font_path(font_path)
-        cache_key = (font_path, font_size)
-        
-        if cache_key in cls._font_cache:
-            pil_font, ttfont = cls._font_cache[cache_key]
-        else:
-            try:
-                if font_path.lower().endswith(".ttc"):
-                    ttfont = TTFont(font_path, fontNumber=0)
-                    pil_font = ImageFont.truetype(font_path, font_size, index=0)
-                else:
-                    ttfont = TTFont(font_path)
-                    pil_font = ImageFont.truetype(font_path, font_size)
-                cls._font_cache[cache_key] = (pil_font, ttfont)
-            except:
-                pil_font = ImageFont.load_default()
-                ttfont = None
+        pil_font, ttfont = cls._load_font(font_path, font_size)
 
         prepared_segments = []
         total_w = 0
@@ -143,13 +136,15 @@ class TypoEngine:
             elif seg["type"] == "image":
                 img_path = seg["path"]
                 try:
-                    token_img = Image.open(img_path).convert("RGBA")
+                    with Image.open(img_path) as source:
+                        token_img = source.convert("RGBA")
                     orig_w, orig_h = token_img.size
                     scaled_w = int(orig_w * (line_h / orig_h))
                     token_img = token_img.resize((scaled_w, line_h), Image.Resampling.LANCZOS)
                     prepared_segments.append({"type": "image", "img": token_img, "width": scaled_w})
                     total_w += scaled_w + spacing
-                except: continue
+                except (OSError, ValueError, TypeError, KeyError, TTLibError):
+                    continue
 
         curr_x = pos[0] - total_w / 2
         base_y = pos[1]
@@ -170,7 +165,10 @@ class TypoEngine:
             elif seg["type"] == "image":
                 img = seg["img"]
                 paste_y = int(base_y - img.height // 2)
-                draw._image.paste(img, (int(curr_x), paste_y), img)
+                if draw._image.mode == "RGBA":
+                    draw._image.alpha_composite(img, (int(curr_x), paste_y))
+                else:
+                    draw._image.paste(img, (int(curr_x), paste_y), img)
                 curr_x += seg["width"] + spacing
         
         timings[f'{key_prefix}_total'] = time.perf_counter() - t0
@@ -214,7 +212,8 @@ class TypoEngine:
             path = os.path.join(font_dir, filename) if filename else None
             if path and os.path.exists(path):
                 try:
-                    img = Image.open(path).convert('RGBA')
+                    with Image.open(path) as source:
+                        img = source.convert("RGBA")
                     
                     # EN: Support per-character coloring / CN: 支持逐字符着色
                     char_color = color[i] if isinstance(color, list) else color
@@ -237,7 +236,8 @@ class TypoEngine:
                     item_native_spacing = (int(ref_h * spacing_ratio) // 2) if char == "|" else int(ref_h * spacing_ratio)
                     processed_items.append({"img": img, "type": char_type, "w": img.width, "h": img.height, "char": char, "native_spacing": item_native_spacing})
                     total_w += img.width + item_native_spacing + spacing
-                except: continue
+                except (OSError, ValueError, TypeError, KeyError, TTLibError):
+                    continue
             else:
                 processed_items.append({"img": None, "type": "missing", "w": 0})
 

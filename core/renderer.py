@@ -63,7 +63,7 @@ class FilmRenderer:
                 if os.path.isdir(bin_dir) and hasattr(os, "add_dll_directory"):
                     try:
                         os.add_dll_directory(bin_dir)
-                    except:
+                    except OSError:
                         pass
 
     def process_image(self, img_path, data, output_dir, target_long_edge=4500, manual_rotation=0, 
@@ -88,6 +88,7 @@ class FilmRenderer:
         data["_output_photo"] = timings.get("output_photo", img.size) if not output_dir and target_long_edge <= 1200 else img.size
         edge = max(data["_output_photo"])
         data["_shadow"] = 0 if theme in ("dark", "frosted", "slate_teal") else 2 * round(40 * edge / 4500)
+        data["_editable_titles"] = not output_dir and target_long_edge <= 1200
         data["use_lens_branding"] = use_lens_branding
         ctx = self._prepare_context(img_path, data, theme, rainbow_index)
 

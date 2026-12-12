@@ -36,7 +36,7 @@ def make_ico(png_path: str, ico_path: str):
     # EN: Build resized images for ICO sizes / CN: 生成 ICO 所需各尺寸图像
     resized = []
     for s in SIZES:
-        resized.append(img.resize((s, s), Image.LANCZOS))
+        resized.append(img.resize((s, s), Image.Resampling.LANCZOS))
 
     # EN: Save ICO with sizes / CN: 保存包含多尺寸的 ICO
     # Pillow accepts 'sizes' with tuples; base image supplies pixel data
