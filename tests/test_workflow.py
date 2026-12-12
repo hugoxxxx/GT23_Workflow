@@ -179,6 +179,13 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(layout["top_pad"] + h + layout["bottom_splice"], height-80)
                     previous = pos
 
+    def test_free_margin_precision_at_original_size(self):
+        path = self.add("wide.jpg", size=(6000, 1000))
+        cfg = dict(export_edge=0, left_px=101*4500/6000, right_px=103*4500/6000)
+        _, info = self.ctrl._render(path, cfg, None, [], 0, 1, (0, 1))
+        self.assertEqual(info["geometry"]["actual"][:2], (101, 103))
+        self.assertEqual(info["geometry"]["output"][0], 6204)
+
     def test_square_zero_sides(self):
         self.output.mkdir()
         for mode, size, width in (("fit", (900, 600), 4500), ("fill", (600, 900), 3000)):

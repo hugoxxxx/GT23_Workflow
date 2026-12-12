@@ -182,9 +182,10 @@ class BorderController:
                   "bottom": "bottom_px", "font_main_scale": "font_scale",
                   "font_sub_scale": "font_sub_px", "font_spacing_scale": "font_spacing"}
         for key, field in fields.items():
-            value = int(values[field])
+            margin = key in ("left", "right", "top", "bottom")
+            value = float(values[field]) if margin else int(values[field])
             minimum = 1 if field in ("font_scale", "font_sub_px") else 0
-            if not minimum <= value <= (4500 if field in ("left_px", "right_px", "top_px", "bottom_px") else 1500):
+            if not minimum <= value <= (4500 if margin else 1500):
                 raise ValueError(f"{field} 超出可用范围")
             data["layout"][key] = value / 4500
         for key in ("font_main_path", "font_sub_path", "font_v_offset", "target_ratio", "framing"):

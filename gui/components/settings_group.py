@@ -150,7 +150,7 @@ class SettingsGroup(ttk.Labelframe):
         raw = self.margin_fields[key].get().strip()
         if len(raw) > 7 or not raw.isdecimal():
             return
-        value = round(int(raw) * 4500 / self.margin_edge)
+        value = int(raw) * 4500 / self.margin_edge
         self.vars[key].set(str(value))
         if key in ("left", "right") and self.vars["sync_lr"].get():
             other = "right" if key == "left" else "left"

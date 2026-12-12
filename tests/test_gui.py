@@ -86,6 +86,7 @@ class GuiTests(unittest.TestCase):
         panel.share.edge.event_generate("<<ComboboxSelected>>")
         panel.share.keep.set(False)
         panel.tabs[0].invoke()
+        self.check_free_frame(panel, wait_for, a, b)
         panel.target_ratio_var.set("4:5")
         wait_for(lambda: panel.composer.axes[1])
         bar = panel.composer.bar
@@ -168,3 +169,67 @@ class GuiTests(unittest.TestCase):
         self.assertNotIn("G2 kit", ctrl.get_metadata_presets())
         self.assertNotIn(("Film 23", "Film 23"), window.contact_panel.film_list)
         self.assertFalse(errors)
+
+    def check_free_frame(self, panel, wait_for, a, b):
+        canvas, composer = panel.preview_canvas, panel.composer
+
+        def ready():
+            wait_for(lambda: composer.free.enabled and not panel.preview_after_id
+                     and not panel._is_loading_preview and canvas.bbox("photo"))
+            return composer.geometry_data
+
+        times = iter(range(1000, 6000, 1000))
+
+        def drag(x, y, dx, dy, handle, cancel=False):
+            tick = next(times)
+            canvas.event_generate("<Motion>", x=x, y=y)
+            if handle != "move":
+                self.assertTrue(canvas.find_withtag("handles"))
+            canvas.event_generate("<Button-1>", x=x, y=y, time=tick)
+            self.assertEqual(composer.free.handle, handle)
+            with patch.object(panel, "on_params_changed", wraps=panel.on_params_changed) as redraw:
+                canvas.event_generate("<B1-Motion>", x=x+dx, y=y+dy)
+                self.assertEqual(redraw.call_count, 0)
+                values = tuple(int(v.get()) for v in panel.settings_group.margin_fields.values())
+                self.assertEqual(values, composer.free.values)
+                if cancel:
+                    composer.free.cancel()
+                canvas.event_generate("<ButtonRelease-1>", x=x+dx, y=y+dy, time=tick+300)
+                self.assertEqual(redraw.call_count, 0 if cancel else 1)
+            return ready()
+
+        start = ready()
+        self.assertEqual(start["edge"], 2048)
+        l, t, r, bot = canvas.bbox("photo")
+        resized = drag(l, t, -16, -14, "nw")
+        self.assertGreater(resized["actual"][0], start["actual"][0])
+        self.assertEqual(resized["actual"][0], resized["actual"][1])
+        self.assertGreater(resized["actual"][2], start["actual"][2])
+        l, t, r, bot = canvas.bbox("photo")
+        x, y = (l+r)//2, (t+bot)//2
+        moved = drag(x, y, 12, -12, "move")
+        self.assertFalse(panel.sync_lr_var.get())
+        self.assertEqual(moved["output"], resized["output"])
+        self.assertGreater(moved["actual"][0], resized["actual"][0])
+        self.assertLess(moved["actual"][2], resized["actual"][2])
+        self.assertEqual(drag(r, y, -100, 0, "e", cancel=True)["actual"], moved["actual"])
+        zero = drag(r, y, -500, 0, "e")
+        self.assertEqual(zero["actual"][1], 0)
+        self.assertEqual(zero["actual"][0], moved["actual"][0])
+        panel.on_thumbnail_click(b)
+        panel.on_thumbnail_click(a)
+        self.assertEqual(ready()["actual"], zero["actual"])
+        out = Path("free")
+        out.mkdir()
+        cfg = dict(panel.controller.get_image_config(a), export_edge=2048)
+        name, _ = panel.controller._render(a, cfg, out, panel.film_list, 0, 1, (0, 1))
+        with Image.open(out / name) as result:
+            self.assertEqual(result.size, zero["output"])
+            self.assertGreater(result.getpixel((result.width-1, result.height//2))[2], 200)
+            self.assertLess(result.getpixel((result.width-1, result.height//2))[0], 50)
+        for tick in (7000, 7150):
+            canvas.event_generate("<Button-1>", x=x, y=y, time=tick)
+            canvas.event_generate("<ButtonRelease-1>", x=x, y=y, time=tick+20)
+        l, r, t, bot = ready()["actual"]
+        self.assertLessEqual(abs(l-r), 1)
+        self.assertLessEqual(abs(t-bot), 1)

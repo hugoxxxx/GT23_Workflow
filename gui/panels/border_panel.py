@@ -433,10 +433,15 @@ class BorderPanel:
         if w <= 10 or h <= 10: return
         
         c = self.preview_canvas
+        self.composer.free.cancel()
         c.delete("guide")
+        c.itemconfigure("photo", state="normal")
+        self.composer.free.tile = None
         source = getattr(self, "_current_preview_pil", None)
         if source is not None:
-            ratio = min(1, w / source.width, h / source.height)
+            # 自由模式给边缘手柄预留操作空间。
+            inset = min(px(c, 24), w//12, h//12) if self.composer.free.enabled else 0
+            ratio = min(1, (w-2*inset) / source.width, (h-2*inset) / source.height)
             size = max(1, round(source.width * ratio)), max(1, round(source.height * ratio))
             if (getattr(self, "_display_key", None) == (id(source), size)
                     and c.find_withtag("photo")):
@@ -647,10 +652,10 @@ class BorderPanel:
         """EN: Retrieve standard Python DTO dictionary from Tkinter widgets / CN: 从 UI 变量中提取标准的纯 Python 字典配置"""
         return {
             'mode': self.mode_var.get(),
-            'left_px': self._get_int_safe(self.left_px_var, 180),
-            'right_px': self._get_int_safe(self.right_px_var, 180),
-            'top_px': self._get_int_safe(self.top_px_var, 180),
-            'bottom_px': self._get_int_safe(self.bottom_px_var, 585),
+            'left_px': self._get_float_safe(self.left_px_var, 180),
+            'right_px': self._get_float_safe(self.right_px_var, 180),
+            'top_px': self._get_float_safe(self.top_px_var, 180),
+            'bottom_px': self._get_float_safe(self.bottom_px_var, 585),
             'font_scale': self._get_int_safe(self.font_scale_var, 144),
             'font_sub_px': self._get_int_safe(self.font_sub_px_var, 112),
             'font_v_offset': self._get_int_safe(self.font_offset_px_var, 0),
@@ -691,7 +696,8 @@ class BorderPanel:
         self._loading_state = True
         try:
             def set_val(var, val):
-                if var and hasattr(var, 'set'): var.set(val)
+                if var and hasattr(var, 'set'):
+                    var.set(int(val) if isinstance(val, float) and val.is_integer() else val)
                 
             if 'mode' in cfg: set_val(self.mode_var, cfg['mode'])
             if 'left_px' in cfg: set_val(self.left_px_var, cfg['left_px'])

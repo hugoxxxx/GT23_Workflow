@@ -1,5 +1,6 @@
 """画幅快捷键、位置控制与照片拖动。"""
 from gui import palette
+from gui.components.free_frame import FreeFrame
 from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -31,7 +32,8 @@ class Composition(ttk.Frame):
         self.note = ttk.Label(self, foreground=palette.MUTED, anchor="center")
         self.note.pack(fill="x", pady=(2, 3))
         self.clip = tk.Canvas(self.canvas, borderwidth=0, highlightthickness=0, cursor="fleur")
-        self.pad = ttk.Frame(self)
+        self.position_controls = ttk.Frame(self)
+        self.pad = ttk.Frame(self.position_controls)
         self.pad.pack(side="right", padx=5)
         self.buttons = []
         for i, icon in enumerate("↖↑↗←◎→↙↓↘"):
@@ -43,7 +45,7 @@ class Composition(ttk.Frame):
             self.buttons.append((button, x, y))
         self.controls = []
         for axis, var in enumerate(self.vars):
-            row = ttk.Frame(self)
+            row = ttk.Frame(self.position_controls)
             row.pack(fill="x", expand=True)
             label = ttk.Label(row, width=4)
             label.pack(side="left")
@@ -58,10 +60,11 @@ class Composition(ttk.Frame):
             scale.bind("<ButtonRelease-1>", self.end_slide)
             scale.pack(fill="x", expand=True, padx=6)
             self.controls.append((label, scale, entry))
+        self.free = FreeFrame(self)
         self.canvas.bind("<ButtonPress-1>", self.start)
         self.canvas.bind("<B1-Motion>", self.motion)
         self.canvas.bind("<ButtonRelease-1>", self.release)
-        self.canvas.bind("<Double-Button-1>", lambda e: self.move(0, 0))
+        self.canvas.bind("<Double-Button-1>", self.double_click)
         self.update_language()
         self.set_geometry(None)
 
@@ -117,7 +120,12 @@ class Composition(ttk.Frame):
         self.draw_bar()
 
     def set_geometry(self, data):
+        self.free.cancel()
         self.clip.place_forget()
+        if ":" in self.panel.target_ratio_var.get():
+            self.position_controls.pack(fill="x")
+        else:
+            self.position_controls.pack_forget()
         self.mode_buttons[1].configure(state="normal" if ":" in self.panel.target_ratio_var.get() else "disabled")
         self.geometry_data = data
         self.drag = None
@@ -138,6 +146,9 @@ class Composition(ttk.Frame):
         zh = self.panel.lang == "zh"
         if not self.geometry_data:
             text = "预览" if zh else "Preview"
+        elif self.free.enabled:
+            text = ("预览   /   拖照片调整位置，拖外框或四角调整边距，双击居中" if zh else
+                    "Drag photo to move · Drag edges to resize · Double-click to center")
         elif any(self.axes):
             direction = ("左右" if self.axes[0] else "上下") if zh else ("horizontally" if self.axes[0] else "vertically")
             text = f"预览   /   {direction}拖动照片，双击归零" if zh else f"Drag {direction} · Double-click to reset"
@@ -153,7 +164,13 @@ class Composition(ttk.Frame):
             self.note.configure(text="")
             return
         dx, dy = g["extra"]
-        if g["crop"]:
+        if self.free.enabled:
+            if self.panel.sync_lr_var.get() and sum(g["actual"][:2]):
+                note = "横向移动照片会解除左右同步" if zh else "Moving sideways unlinks left and right"
+            else:
+                note = "拖外框调整留白，按 Esc 取消拖动" if zh else "Drag edges for space · Esc to cancel"
+            values = g["actual"]
+        elif g["crop"]:
             note = (f"裁切范围   横向 {dx} · 纵向 {dy} px" if zh else f"Crop   X {dx} · Y {dy} px")
             values = g["actual"]
         else:
@@ -185,19 +202,36 @@ class Composition(ttk.Frame):
             self.panel.on_params_changed()
 
     def move(self, x, y):
+        if self.free.enabled:
+            if not self.panel.preview_after_id and not self.panel._is_loading_preview:
+                self.free.center()
+            return
         for var, value, enabled in zip(self.vars, (x, y), self.axes):
             var.set(value if enabled else 0)
         self.panel.on_params_changed()
 
+    def double_click(self, event):
+        if self.free.enabled:
+            box = self.canvas.bbox("photo")
+            if not box or self.free.hit(event, box) != "move":
+                return self.start(event)
+        self.move(0, 0)
+
     def start(self, event):
         p, g = self.panel, self.geometry_data
-        if not g or not any(self.axes) or p.preview_after_id or p._is_loading_preview:
+        if not g or p.preview_after_id or p._is_loading_preview:
             return
         image = p._current_preview_pil
         if not image:
             return
         box = self.canvas.bbox("photo")
         if not box:
+            return
+        if self.free.enabled:
+            if event:
+                self.free.start(event, box)
+            return
+        if not any(self.axes):
             return
         x, y = g["position"]
         w, h = g["photo"]
@@ -236,6 +270,8 @@ class Composition(ttk.Frame):
             c.create_line(a,v,a+(w+tw)*sx,v,fill=palette.ACCENT,dash=(3,5),tags="guide")
 
     def motion(self, event):
+        if self.free.handle:
+            return self.free.motion(event)
         if not self.drag:
             return
         x, y, px, py, dx, dy = self.drag
@@ -255,6 +291,8 @@ class Composition(ttk.Frame):
             self.show_margins()
 
     def release(self, event):
+        if self.free.handle:
+            return self.free.release(event)
         if self.drag:
             self.motion(event)
             self.drag = None
