@@ -9,6 +9,7 @@ import sys
 import platform
 import subprocess
 import threading
+from gui import palette
 from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -320,12 +321,12 @@ class BorderPanel:
 
         
         # EN: Pixel info label / CN: 像素规格标签
-        self.preview_info_label = ttk.Label(self.preview_frame, text="", foreground="#465467")
+        self.preview_info_label = ttk.Label(self.preview_frame, text="", foreground=palette.MUTED)
         self.preview_info_label.pack(anchor=NW, padx=2, pady=(0, 5))
         
         bg_color = ttk.Style().lookup("TFrame", "background")
         self.preview_canvas = tk.Canvas(self.preview_frame, width=1, height=1, highlightthickness=0)
-        self.preview_canvas.configure(background="#E2E7ED")
+        self.preview_canvas.configure(background=palette.CANVAS)
         self.preview_canvas.pack(fill=BOTH, expand=YES)
         self.resize_timer = ResizeTimer(self.preview_canvas, self.redraw_preview)
         self.preview_canvas.bind("<Configure>", self.on_preview_resize)
@@ -343,7 +344,7 @@ class BorderPanel:
         self.rotation_frame.pack(side=BOTTOM, pady=(2, 0))
         
         icon_font = ("Segoe UI", -px(self.parent, 22), "bold") if platform.system() == "Windows" else ("Helvetica", 14, "bold")
-        primary_color = "#245D99"
+        primary_color = palette.ACCENT
         
         self.rotate_left_btn = ttk.Label(self.rotation_frame, text="↺", font=icon_font, foreground=primary_color, cursor="hand2")
         self.rotate_left_btn.pack(side=LEFT, padx=15)
@@ -448,7 +449,7 @@ class BorderPanel:
                 txt = "正在生成预览..." if self.lang == "zh" else "Rendering preview..."
             elif getattr(self, '_preview_error_msg', None):
                 txt = self._preview_error_msg
-            self.preview_canvas.create_text(w//2, h//2, text=txt, width=w-24, fill="#52637B", anchor="center")
+            self.preview_canvas.create_text(w//2, h//2, text=txt, width=w-24, fill=palette.MUTED, anchor="center")
 
     def on_preview_resize(self, event):
         """EN: Handle preview area resize / CN: 处理预览区域缩放"""

@@ -46,6 +46,11 @@ class GuiTests(unittest.TestCase):
             self.addCleanup(mock.stop)
         window = MainWindow(root)
         panel = window.border_panel
+        from gui import palette
+        for canvas in (panel.preview_canvas, window.contact_panel.sheet):
+            self.assertEqual(canvas.cget("background"), palette.CANVAS)
+        self.assertEqual(ttk.Style().lookup("TNotebook.Tab", "background", ("selected",)),
+                         palette.ACCENT)
         root.deiconify()
 
         def wait_for(predicate):

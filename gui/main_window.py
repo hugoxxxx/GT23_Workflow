@@ -9,6 +9,7 @@ import sys
 import locale
 import platform
 import subprocess
+from gui import palette
 from gui.display import configure_display, px
 import webbrowser
 import tkinter as tk
@@ -67,17 +68,14 @@ class MainWindow:
         self.lang = detect_system_language()
         
         # EN: Setup menu bar / CN: 设置菜单栏
+        style = ttk.Style()
+        palette.install(style, root)
         configure_display(root)
         self.setup_menu()
         
         # EN: Configure tab style / CN: 配置标签样式
-        style = ttk.Style()
         style.configure("TButton", padding=(px(root, 10), px(root, 6)))
-        style.configure("TNotebook.Tab", padding=[px(root, 18), px(root, 7)])
-        style.map("TNotebook.Tab",
-                 background=[("selected", "#255D99")],
-                 foreground=[("selected", "#FFFFFF")])
-        
+
         # EN: Create notebook (tabbed interface) / CN: 创建标签页界面
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill=BOTH, expand=YES, padx=8, pady=6)
@@ -95,6 +93,7 @@ class MainWindow:
         # EN: Initialize panels with detected language / CN: 使用检测到的语言初始化面板
         self.border_panel = BorderPanel(self.border_frame, lang=self.lang)
         self.contact_panel = ContactPanel(self.contact_frame, lang=self.lang)
+        palette.finish_styles(style, root)
         # EN: Apply detected language to panels immediately / CN: 立刻应用系统语言到面板
         self.border_panel.update_language(self.lang)
         self.contact_panel.update_language(self.lang)
@@ -339,11 +338,11 @@ class SettingsDialog(tk.Toplevel):
         self.path_entry.pack(side=LEFT, fill=X, expand=YES, padx=(0, 10), ipady=3)
         
         browse_btn = "浏览..." if self.lang == "zh" else "Browse..."
-        ttk.Button(path_frame, text=browse_btn, command=self._browse_path, width=12, bootstyle="outline-secondary").pack(side=RIGHT)
+        ttk.Button(path_frame, text=browse_btn, command=self._browse_path, width=12, bootstyle="dark-outline").pack(side=RIGHT)
         
         hint = "注：留空则使用程序默认目录" if self.lang == "zh" else "Note: Leave empty to use default directories."
         hint_font = ("Microsoft YaHei UI", -px(self, 15))
-        ttk.Label(container, text=hint, font=hint_font, foreground="#888").pack(anchor=W, pady=(5, 0))
+        ttk.Label(container, text=hint, font=hint_font, foreground=palette.MUTED).pack(anchor=W, pady=(5, 0))
 
         # --- Divider ---
         ttk.Separator(container, orient="horizontal").pack(fill=X, pady=25)

@@ -13,6 +13,7 @@ import platform
 import subprocess
 import json
 import threading
+from gui import palette
 from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -81,7 +82,7 @@ class ContactPanel:
         self.format_frame.pack(side=LEFT, fill=BOTH, expand=YES, padx=(0, 5))
         
         self.format_var = ttk.StringVar(value="")
-        format_label = ttk.Label(self.format_frame, textvariable=self.format_var, font=("Microsoft YaHei UI", -px(self.parent, 19), "bold"), foreground="#245D99")
+        format_label = ttk.Label(self.format_frame, textvariable=self.format_var, font=("Microsoft YaHei UI", -px(self.parent, 19), "bold"), foreground=palette.ACCENT)
         format_label.pack(side=LEFT, anchor=W, pady=5)
         
         # EN: State flag for half-frame / CN: 半格模式状态标志
@@ -90,7 +91,7 @@ class ContactPanel:
         # EN: Manual switch to 135HF (Toolbutton style) / CN: 手动切换到 135HF (工具按钮样式开关)
         hf_btn_text = "半格模式" if self.lang == "zh" else "Half-Frame"
         self.hf_button = ttk.Checkbutton(self.format_frame, text=hf_btn_text, variable=self.half_frame_var, 
-                                        command=self.on_hf_toggle, bootstyle="info-toolbutton", width=12)
+                                        command=self.on_hf_toggle, bootstyle="primary-outline-toolbutton", width=12)
         self.hf_button.pack(side=RIGHT, padx=(5, 0))
         
         # EN: Store the actual format value separately / CN: 单独存储实际的画幅值
@@ -214,7 +215,7 @@ class ContactPanel:
         self.log_frame = ttk.Labelframe(self.right_frame, text=log_text, padding=5)
         self.log_frame.pack(side=BOTTOM, fill=X, pady=(6, 0))
         self.sheet = tk.Canvas(self.right_frame, width=1, height=1, highlightthickness=0)
-        self.sheet.configure(background="#E2E7ED")
+        self.sheet.configure(background=palette.CANVAS)
         self.sheet.pack(fill=BOTH, expand=YES)
         self.pages = []
         self.page_index = 0
@@ -242,7 +243,7 @@ class ContactPanel:
         c.delete("all")
         if not self.pages:
             hint = "生成后在这里查看索引页" if self.lang == "zh" else "Generated sheets appear here"
-            c.create_text(w/2, h/2, text=hint, fill="#50667B")
+            c.create_text(w/2, h/2, text=hint, fill=palette.MUTED)
             return
         try:
             path = self.pages[self.page_index]
@@ -260,9 +261,9 @@ class ContactPanel:
             text = f"{self.page_index+1} / {len(self.pages)}"
             if len(self.pages) > 1:
                 text += "   ·   点击翻页" if self.lang == "zh" else "   ·   Click for next"
-            c.create_text(w/2, h-17, text=text, fill="#245D99")
+            c.create_text(w/2, h-17, text=text, fill=palette.ACCENT)
         except OSError as exc:
-            c.create_text(w/2, h/2, text=str(exc), width=w-20, fill="#245D99")
+            c.create_text(w/2, h/2, text=str(exc), width=w-20, fill=palette.ACCENT)
 
     def select_input_folder(self):
         """
@@ -391,13 +392,13 @@ class ContactPanel:
             count = len(files)
             if count > 0:
                 text = f"✓ 找到 {count} 张照片" if self.lang == "zh" else f"✓ Found {count} photos"
-                self.file_count_label.config(text=text, foreground="#237056")
+                self.file_count_label.config(text=text, foreground=palette.SUCCESS)
             else:
                 text = "⚠ 文件夹中没有图片" if self.lang == "zh" else "⚠ No images in folder"
-                self.file_count_label.config(text=text, foreground="red")
+                self.file_count_label.config(text=text, foreground=palette.DANGER)
         except Exception as e:
             text = f"错误: {e}" if self.lang == "zh" else f"Error: {e}"
-            self.file_count_label.config(text=text, foreground="red")
+            self.file_count_label.config(text=text, foreground=palette.DANGER)
     
     def update_language(self, lang):
         """

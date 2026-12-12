@@ -1,4 +1,5 @@
 """画幅快捷键、位置控制与照片拖动。"""
+from gui import palette
 from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -27,7 +28,7 @@ class Composition(ttk.Frame):
         self.bar.bind("<Configure>", self.draw_bar)
         self.bar.bind("<Button-1>", self.choose)
         self.bar.configure(cursor="hand2")
-        self.note = ttk.Label(self, foreground="#36557A", anchor="center")
+        self.note = ttk.Label(self, foreground=palette.MUTED, anchor="center")
         self.note.pack(fill="x", pady=(2, 3))
         self.clip = tk.Canvas(self.canvas, borderwidth=0, highlightthickness=0, cursor="fleur")
         self.pad = ttk.Frame(self)
@@ -83,7 +84,11 @@ class Composition(ttk.Frame):
         for i, name in enumerate((*self.ratios, "↻")):
             x = width * (i + .5)
             active = current == name or i == 0 and ":" not in current
-            ink = "#245D99" if active else colors.fg
+            ink = palette.ACCENT if active else palette.MUTED
+            if active:
+                half = min(width / 2 - 1, px(self, 26))
+                c.create_rectangle(x-half, px(self, 2), x+half, px(self, 66),
+                                   fill=palette.TINT, outline="")
             if name == "↻":
                 c.create_text(x, px(self, 32), text=name, fill=ink, font=("Segoe UI", -px(self, 23)))
                 continue
@@ -218,16 +223,16 @@ class Composition(ttk.Frame):
         self.tile = ImageTk.PhotoImage(image.crop((x, y, x+w, y+h)).resize(
             (max(1, round(w*sx)), max(1, round(h*sy)))))
         c = self.canvas
-        c.create_rectangle(*box, fill="#DCE4ED", outline="#99ACBF", tags="guide")
+        c.create_rectangle(*box, fill=palette.TINT, outline=palette.ACCENT, tags="guide")
         ox, oy = g["origin"]
         self.bounds = box[0]+ox*sx, box[1]+oy*sy
         a, b = self.bounds
-        c.create_rectangle(a,b,a+(w+tw)*sx,b+(h+th)*sy,outline="#245D99",dash=(5,3),tags="guide")
+        c.create_rectangle(a,b,a+(w+tw)*sx,b+(h+th)*sy,outline=palette.ACCENT,dash=(5,3),tags="guide")
         self.moving = c.create_image(x0,y0,image=self.tile,anchor="nw",tags="guide")
         for k in (1/3, 1/2, 2/3):
             u, v = a+(w+tw)*sx*k, b+(h+th)*sy*k
-            c.create_line(u,b,u,b+(h+th)*sy,fill="#245D99",dash=(3,5),tags="guide")
-            c.create_line(a,v,a+(w+tw)*sx,v,fill="#245D99",dash=(3,5),tags="guide")
+            c.create_line(u,b,u,b+(h+th)*sy,fill=palette.ACCENT,dash=(3,5),tags="guide")
+            c.create_line(a,v,a+(w+tw)*sx,v,fill=palette.ACCENT,dash=(3,5),tags="guide")
 
     def motion(self, event):
         if not self.drag:

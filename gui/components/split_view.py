@@ -1,4 +1,5 @@
 """拖动时仅移动定位线，松手时一次性重排面板。"""
+from gui import palette
 from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -8,7 +9,7 @@ class SplitView(ttk.Panedwindow):
     def __init__(self, parent):
         super().__init__(parent, orient=tk.HORIZONTAL)
         self.guide = tk.Frame(self, width=px(self, 3), cursor="sb_h_double_arrow")
-        self.guide.configure(background="#2563A6")
+        self.guide.configure(background=palette.ACCENT)
         self.anchor = None
         self.bind("<ButtonPress-1>", self._press)
         self.bind("<B1-Motion>", self._motion)

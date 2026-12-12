@@ -7,6 +7,7 @@ CN: 小红书风格的水平样片导航条，用于图片选择
 """
 
 import os
+from gui import palette
 from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -91,12 +92,12 @@ class ThumbnailStrip(ttk.Frame):
         # EN: Square placeholder for + / CN: 用于 + 的方型占位符
         btn = ttk.Label(frame, text="+", font=("Segoe UI", -px(self, 24), "bold"),
                        width=3, anchor=CENTER, cursor="hand2",
-                       foreground="#245D99", padding=4)
+                       foreground=palette.ACCENT, padding=4)
         btn.pack()
         btn.bind("<Button-1>", lambda e: self.on_add() if self.on_add else None)
         
         ttk.Label(frame, text="Add" if self.lang == "en" else "添加", 
-                 font=("Segoe UI", -px(self, 14)), foreground="#526477").pack()
+                 font=("Segoe UI", -px(self, 14)), foreground=palette.MUTED).pack()
 
     def _create_thumb_widget(self, path, index):
         from PIL import ImageOps, ImageDraw
@@ -115,7 +116,7 @@ class ThumbnailStrip(ttk.Frame):
         
         # EN: Small Delete button at top-right (Hidden by default, hover to show)
         # CN: 右上角的小删除按钮 (默认隐藏，悬停显示)
-        del_btn = ttk.Label(frame, text="×", cursor="hand2", font=("Segoe UI", -px(self, 18)), foreground="#526477")
+        del_btn = ttk.Label(frame, text="×", cursor="hand2", font=("Segoe UI", -px(self, 18)), foreground=palette.MUTED)
         # del_btn.place() is called in hover events
         del_btn.bind("<Button-1>", lambda e: self.on_delete(path_norm) if self.on_delete else None)
 
@@ -155,7 +156,7 @@ class ThumbnailStrip(ttk.Frame):
                             pass
                     self.ui.post(safe_update)
             except (OSError, ValueError, Image.DecompressionBombError):
-                self.ui.post(lambda: lbl.configure(text="⚠", foreground="#245D99") if lbl.winfo_exists() else None)
+                self.ui.post(lambda: lbl.configure(text="⚠", foreground=palette.ACCENT) if lbl.winfo_exists() else None)
 
         self.executor.submit(generate)
         
@@ -238,7 +239,7 @@ class ThumbnailStrip(ttk.Frame):
         # Filename label (shortened)
         fname = os.path.basename(path)
         if len(fname) > 12: fname = fname[:10] + ".."
-        ttk.Label(container, text=fname, font=("Segoe UI", -px(self, 14)), foreground="#526477").pack()
+        ttk.Label(container, text=fname, font=("Segoe UI", -px(self, 14)), foreground=palette.MUTED).pack()
 
     def set_active(self, path):
         path_norm = os.path.normcase(os.path.normpath(path))
