@@ -14,6 +14,8 @@
 
 ## v2.5.0 使用说明
 
+本版以问题修复为主。[查看具体修复、1:1 贴边方法和新增功能](./RELEASE_NOTES_v2.5.0.md)
+
 ### 社交分享
 
 边框和底片索引都可读取 JPG/JPEG、PNG、TIF/TIFF、HEIC/HEIF、WebP、AVIF、BMP。多帧文件读取主图或首帧。输出统一为 8 位 sRGB JPG，透明区域铺白底，带有效 ICC 的图片转换为 sRGB。没有可用配置文件时按普通 RGB 处理。
