@@ -77,8 +77,8 @@ class MainWindow:
         style.configure("TButton", padding=(10, 6))
         style.configure("TNotebook.Tab", padding=[18, 7])
         style.map("TNotebook.Tab",
-                 background=[("selected", "#CE9456")],
-                 foreground=[("selected", "#17191B")])
+                 background=[("selected", "#255D99")],
+                 foreground=[("selected", "#FFFFFF")])
         
         # EN: Create notebook (tabbed interface) / CN: 创建标签页界面
         self.notebook = ttk.Notebook(root)

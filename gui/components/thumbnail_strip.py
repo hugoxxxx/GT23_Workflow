@@ -89,12 +89,12 @@ class ThumbnailStrip(ttk.Frame):
         # EN: Square placeholder for + / CN: 用于 + 的方型占位符
         btn = ttk.Label(frame, text="+", font=("Segoe UI", 16, "bold"),
                        width=3, anchor=CENTER, cursor="hand2",
-                       foreground="#E4AB63", padding=4)
+                       foreground="#245D99", padding=4)
         btn.pack()
         btn.bind("<Button-1>", lambda e: self.on_add() if self.on_add else None)
         
         ttk.Label(frame, text="Add" if self.lang == "en" else "添加", 
-                 font=("Segoe UI", 8), foreground="#BEC5CE").pack()
+                 font=("Segoe UI", 8), foreground="#526477").pack()
 
     def _create_thumb_widget(self, path, index):
         from PIL import ImageOps, ImageDraw
@@ -113,7 +113,7 @@ class ThumbnailStrip(ttk.Frame):
         
         # EN: Small Delete button at top-right (Hidden by default, hover to show)
         # CN: 右上角的小删除按钮 (默认隐藏，悬停显示)
-        del_btn = ttk.Label(frame, text="×", cursor="hand2", font=("Segoe UI", 12), foreground="#BEC5CE")
+        del_btn = ttk.Label(frame, text="×", cursor="hand2", font=("Segoe UI", 12), foreground="#526477")
         # del_btn.place() is called in hover events
         del_btn.bind("<Button-1>", lambda e: self.on_delete(path_norm) if self.on_delete else None)
 
@@ -153,7 +153,7 @@ class ThumbnailStrip(ttk.Frame):
                             pass
                     self.ui.post(safe_update)
             except (OSError, ValueError, Image.DecompressionBombError):
-                self.ui.post(lambda: lbl.configure(text="⚠", foreground="#E4AB63") if lbl.winfo_exists() else None)
+                self.ui.post(lambda: lbl.configure(text="⚠", foreground="#245D99") if lbl.winfo_exists() else None)
 
         self.executor.submit(generate)
         
@@ -208,7 +208,7 @@ class ThumbnailStrip(ttk.Frame):
             self.drag_widget.configure(cursor="hand2")
             # EN: Restore original highlight if it was active / CN: 如果之前是激活态，恢复高亮
             if getattr(lbl, '_img_path', None) == self.active_path:
-                frame.configure(bootstyle="warning")
+                frame.configure(bootstyle="primary")
             else:
                 frame.configure(bootstyle="default")
             
@@ -236,7 +236,7 @@ class ThumbnailStrip(ttk.Frame):
         # Filename label (shortened)
         fname = os.path.basename(path)
         if len(fname) > 12: fname = fname[:10] + ".."
-        ttk.Label(container, text=fname, font=("Segoe UI", 8), foreground="#BEC5CE").pack()
+        ttk.Label(container, text=fname, font=("Segoe UI", 8), foreground="#526477").pack()
 
     def set_active(self, path):
         path_norm = os.path.normcase(os.path.normpath(path))
@@ -251,7 +251,7 @@ class ThumbnailStrip(ttk.Frame):
             if lbl_widgets:
                 lbl = lbl_widgets[0]
                 if getattr(lbl, '_img_path', None) == path_norm:
-                    frame.configure(bootstyle="warning") # Indicates 3px border in some themes
+                    frame.configure(bootstyle="primary") # Indicates 3px border in some themes
                 else:
                     frame.configure(bootstyle="default")
 

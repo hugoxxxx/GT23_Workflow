@@ -97,8 +97,10 @@ class FilmRenderer:
 
         # --- 阶段 3: 排版与文字渲染 ---
         timings["geometry"] = layout_results["geometry"]
+        if not output_dir and timings["geometry"]["crop"]:
+            timings["geometry"]["source"] = img
         ctx["shadow"] = layout_results["geometry"]["shadow"]
-        if not is_pure:
+        if not is_pure and (layout_results['bottom_splice'] > 0 or ctx['is_sprocket']):
             if is_sample:
                 ctx["main_text"] = "SAMPLE SAMPLE"
                 ctx["sub_text"] = "SAMPLE SAMPLE | SAMPLE | SAMPLE"
@@ -140,6 +142,9 @@ class FilmRenderer:
         data, theme_obj = ctx['data'], ctx['theme_obj']
         layout_results = LayoutCalculator.calculate_layout(w, h, data, data.get('layout', {}), h_offset, v_offset, font_resolver=self.font_resolver)
         
+        crop = layout_results["geometry"]["crop"]
+        if crop:
+            img = img.crop(crop)
         new_w, new_h = layout_results['new_w'], layout_results['new_h']
         side_pad_left, top_pad = layout_results['side_pad_left'], layout_results['top_pad']
         
@@ -200,7 +205,7 @@ class FilmRenderer:
 
     def _finalize_output(self, canvas, ctx, img_path, output_dir, theme, target_long_edge, output_prefix):
         """EN: Step 4 - Post-processing & Save / CN: 阶段 4 - 后处理与保存"""
-        if theme in ['dark', 'frosted', 'slate_teal']: 
+        if not ctx['shadow']:
             final_output = canvas.convert('RGBA')
         else: 
             final_output = ShadowEngine.apply_pro_shadow(canvas, radius=ctx["shadow"] / 4, shadow_margin=ctx["shadow"])

@@ -116,6 +116,35 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(layout["top_pad"] + h + layout["bottom_splice"], height-80)
                     previous = pos
 
+    def test_square_zero_sides(self):
+        self.output.mkdir()
+        for mode, size, width in (("fit", (900, 600), 4500), ("fill", (600, 900), 3000)):
+            path = self.add(mode + ".jpg", size=size)
+            cfg = dict(target_ratio="1:1", framing=mode, left_px=0, right_px=0,
+                       top_px=270, bottom_px=630, mode="pure")
+            filename, _ = self.ctrl._render(path, cfg, self.output, [], 0, 1, (0, 1))
+            with Image.open(self.output / filename) as result:
+                self.assertEqual(result.size, (width, width))
+                for x in (0, width-1):
+                    red, _, blue = result.getpixel((x, width//2))
+                    self.assertGreater(blue - red, 180)
+        cfg["framing"] = "fit"
+        _, info = self.ctrl._render(path, cfg, None, [], 0, 1, (0, 1))
+        self.assertEqual(info["geometry"]["actual"], (1200, 1200, 270, 630))
+
+    def test_fill_ratios(self):
+        from core.layout.calculator import LayoutCalculator
+        for ratio in ("1:1", "4:5", "3:2", "16:9", "9:16"):
+            a, b = map(int, ratio.split(":"))
+            for offset in (-100, 0, 100):
+                data = dict(target_ratio=ratio, framing="fill", _shadow=80)
+                g = LayoutCalculator.calculate_layout(3000, 4500, data, dict(side=0), offset, offset)["geometry"]
+                w, h = g["output"]
+                self.assertEqual(w*b, h*a)
+                self.assertEqual(g["photo"][0], w)
+                x, y, right, bottom = g["crop"]
+                self.assertTrue(0 <= x < right <= 3000 and 0 <= y < bottom <= 4500)
+
     def test_preview_matches_file(self):
         path = self.add("ratio.jpg", size=(307,203))
         cfg = dict(target_ratio="4:5", v_offset=51, theme="light", rotation=90)

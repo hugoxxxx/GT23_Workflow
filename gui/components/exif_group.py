@@ -58,7 +58,7 @@ class ExifGroup(ttk.Labelframe):
         
         # EN: Use primary blue for consistent action color / CN: 使用 primary 蓝调统一动作色彩
         self.btn_fav = ttk.Button(fav_container, text="收藏" if self.lang=="zh" else "Fav", 
-                                 command=self._handle_save_fav, bootstyle="light-outline", padding=(8, 2))
+                                 command=self._handle_save_fav, bootstyle="dark-outline", padding=(8, 2))
         self.btn_fav.pack(side=LEFT, padx=(0, 10))
 
         # EN: Global Sync Switch (Master) / CN: 全局同步主开关

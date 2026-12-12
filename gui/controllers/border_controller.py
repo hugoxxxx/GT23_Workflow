@@ -115,7 +115,7 @@ class BorderController:
             'font_scale', 'font_sub_px', 'font_v_offset', 'font_spacing',
             'font_main_path', 'font_sub_path',
             'theme', 'branding', 'auto_detect', 'film_combo', 'sync_lr',
-            'target_ratio', 'mode', 'v_offset', 'h_offset'
+            'target_ratio', 'framing', 'mode', 'v_offset', 'h_offset'
         ]
         sync_data = {k: params[k] for k in sync_keys if k in params}
         
@@ -173,7 +173,7 @@ class BorderController:
             if not minimum <= value <= (4500 if field in ("left_px", "right_px", "top_px", "bottom_px") else 1500):
                 raise ValueError(f"{field} 超出可用范围")
             data["layout"][key] = value / 4500
-        for key in ("font_main_path", "font_sub_path", "font_v_offset", "target_ratio"):
+        for key in ("font_main_path", "font_sub_path", "font_v_offset", "target_ratio", "framing"):
             if key in cfg:
                 data[key] = cfg[key]
         aliases = {"Lens": "LensModel", "Shutter": "ExposureTimeStr", "Aperture": "FNumber"}

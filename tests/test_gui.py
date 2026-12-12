@@ -23,7 +23,7 @@ class GuiTests(unittest.TestCase):
         for name, size in (("a", (900,600)), ("b", (600,900))):
             Image.new("RGB", size, "blue").save(f"photos_in/{name}.jpg")
 
-        root = ttk.Window(themename="darkly")
+        root = ttk.Window(themename="litera")
         root.withdraw()
         root.attributes("-alpha", 0)
         root.geometry("1366x700")
@@ -34,7 +34,8 @@ class GuiTests(unittest.TestCase):
             mock = patch("tkinter.messagebox." + name, return_value=False)
             mock.start()
             self.addCleanup(mock.stop)
-        panel = MainWindow(root).border_panel
+        window = MainWindow(root)
+        panel = window.border_panel
         root.deiconify()
 
         def wait_for(predicate):
@@ -47,6 +48,21 @@ class GuiTests(unittest.TestCase):
                 time.sleep(.01)
 
         a, b = panel.controller.state.get_paths()
+        for i, page in enumerate((panel, window.contact_panel)):
+            window.notebook.select(i)
+            root.update()
+            pane = page.main_container
+            pane.sashpos(0, 430)
+            root.update()
+            pane.event_generate("<ButtonPress-1>", x=431, y=80)
+            for x in range(440, 601, 8):
+                pane.event_generate("<B1-Motion>", x=x, y=80)
+                root.update_idletasks()
+                self.assertEqual(pane.sashpos(0), 430)
+            pane.event_generate("<ButtonRelease-1>", x=581, y=80)
+            self.assertEqual(pane.sashpos(0), 580)
+        window.notebook.select(0)
+        root.update()
         panel.tabs[2].invoke()
         self.assertEqual(panel.share.settings(), dict(export_edge=4500, quality=95,
                                                      limit_size=True, keep_exif=True))
@@ -88,4 +104,19 @@ class GuiTests(unittest.TestCase):
         with Image.open("finished/GT_b.jpg") as second:
             self.assertLess(second.width, 3000)
             self.assertFalse(second.getexif())
+        panel.on_thumbnail_click(b)
+        panel.rotation_var.set(0)
+        panel.target_ratio_var.set("1:1")
+        panel.composer.mode_buttons[1].invoke()
+        panel.settings_group.margin_fields["left"].set("0")
+        panel.on_params_changed()
+        wait_for(lambda: (panel.composer.geometry_data or {}).get("crop")
+                 and not panel.preview_after_id and not panel._is_loading_preview)
+        before = panel.composer.geometry_data["crop"]
+        self.assertEqual(panel.composer.geometry_data["actual"][:2], (0, 0))
+        x, y = canvas.winfo_width()//2, canvas.winfo_height()//2
+        for event, dy in (("<Button-1>", 0), ("<B1-Motion>", 25), ("<ButtonRelease-1>", 25)):
+            canvas.event_generate(event, x=x, y=y+dy)
+        wait_for(lambda: not panel.preview_after_id and not panel._is_loading_preview)
+        self.assertLess(panel.composer.geometry_data["crop"][1], before[1])
         self.assertFalse(errors)

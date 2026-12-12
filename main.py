@@ -45,7 +45,7 @@ def main():
     # EN: Create application window / CN: 创建应用窗口
     app = ttk.Window(
         title=_title,
-        themename="darkly",
+        themename="litera",
         resizable=(True, True)
     )
 

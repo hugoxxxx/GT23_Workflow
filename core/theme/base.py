@@ -29,7 +29,8 @@ class BaseTheme(ABC):
         CN: 粘贴照片的默认实现。如果需要特殊效果（如浮动投影）可重写。
         """
         canvas.paste(img, (x, y))
-        ImageDraw.Draw(canvas).rectangle([x, y, x + img.width, y + img.height], outline=line_color, width=1)
+        # 描边放在照片外侧，贴边时由画布自然裁去。
+        ImageDraw.Draw(canvas).rectangle([x - 1, y - 1, x + img.width, y + img.height], outline=line_color, width=1)
 
     def resolve_adaptive_colors(self, canvas, rect, default_main, default_sub):
         """

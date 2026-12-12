@@ -1,4 +1,5 @@
 from gui.components.dispatch import Dispatcher
+from gui.components.split_view import SplitView, ResizeTimer
 # gui/panels/contact_panel.py
 """
 EN: Contact Sheet panel for GUI (tkinter version)
@@ -48,7 +49,7 @@ class ContactPanel:
         CN: 设置用户界面
         """
         # EN: Create Two-Column Layout Container using PanedWindow / CN: 使用可拖动的 PanedWindow 创建双栏布局容器
-        self.main_container = ttk.Panedwindow(self.parent, orient=tk.HORIZONTAL)
+        self.main_container = SplitView(self.parent)
         self.main_container.pack(fill=BOTH, expand=YES, padx=10, pady=10)
         
         # EN: Left panel for scrollable settings and pinned bottom button / CN: 固定宽度的左侧容器
@@ -79,7 +80,7 @@ class ContactPanel:
         self.format_frame.pack(side=LEFT, fill=BOTH, expand=YES, padx=(0, 5))
         
         self.format_var = ttk.StringVar(value="")
-        format_label = ttk.Label(self.format_frame, textvariable=self.format_var, font=("Microsoft YaHei UI", 11, "bold"), foreground="#E4AB63")
+        format_label = ttk.Label(self.format_frame, textvariable=self.format_var, font=("Microsoft YaHei UI", 11, "bold"), foreground="#245D99")
         format_label.pack(side=LEFT, anchor=W, pady=5)
         
         # EN: State flag for half-frame / CN: 半格模式状态标志
@@ -127,11 +128,11 @@ class ContactPanel:
         
         # EN: Refresh button / CN: 刷新按钮
         refresh_text = "刷新" if self.lang == "zh" else "Refresh"
-        self.refresh_button = ttk.Button(input_row, text=refresh_text, command=self.refresh_format, bootstyle="light-outline", width=8)
+        self.refresh_button = ttk.Button(input_row, text=refresh_text, command=self.refresh_format, bootstyle="dark-outline", width=8)
         self.refresh_button.pack(side=RIGHT, padx=(2, 5))
         
         browse_text = "浏览" if self.lang == "zh" else "Browse"
-        self.browse_button = ttk.Button(input_row, text=browse_text, command=self.select_input_folder, bootstyle="light-outline")
+        self.browse_button = ttk.Button(input_row, text=browse_text, command=self.select_input_folder, bootstyle="dark-outline")
         self.browse_button.pack(side=RIGHT)
         
         no_folder_text = "未选择文件夹" if self.lang == "zh" else "No folder selected"
@@ -200,7 +201,7 @@ class ContactPanel:
         # EN: Generate button / CN: 生成按钮
         generate_text = "全卷缩略图" if self.lang == "zh" else "Contact Sheet"
         self.generate_button = ttk.Button(self.bottom_left_frame, text=generate_text, 
-                                         command=self.start_generation, bootstyle="warning", width=30)
+                                         command=self.start_generation, bootstyle="primary", width=30)
         self.generate_button.pack(fill=X, pady=(5, 5))
         
         self.progress = ttk.Progressbar(self.bottom_left_frame, mode="indeterminate", bootstyle="success-striped")
@@ -211,11 +212,15 @@ class ContactPanel:
         log_text = "生成日志" if self.lang == "zh" else "Generation Log"
         self.log_frame = ttk.Labelframe(self.right_frame, text=log_text, padding=5)
         self.log_frame.pack(side=BOTTOM, fill=X, pady=(6, 0))
-        self.sheet = tk.Canvas(self.right_frame, bg="#191C20", width=1, height=1, highlightthickness=0)
+        self.sheet = tk.Canvas(self.right_frame, width=1, height=1, highlightthickness=0)
+        self.sheet.configure(background="#E2E7ED")
         self.sheet.pack(fill=BOTH, expand=YES)
         self.pages = []
         self.page_index = 0
-        self.sheet.bind("<Configure>", self._redraw_sheet)
+        self.sheet_source = None
+        self.sheet_path = None
+        self.resize_timer = ResizeTimer(self.sheet, self._redraw_sheet)
+        self.sheet.bind("<Configure>", self.resize_timer.schedule)
         self.sheet.bind("<Button-1>", self._next_page)
         
         # EN: Set minimum height for log area / CN: 设置日志区域最小高度
@@ -236,20 +241,27 @@ class ContactPanel:
         c.delete("all")
         if not self.pages:
             hint = "生成后在这里查看索引页" if self.lang == "zh" else "Generated sheets appear here"
-            c.create_text(w/2, h/2, text=hint, fill="#BCC3CA")
+            c.create_text(w/2, h/2, text=hint, fill="#50667B")
             return
         try:
-            with Image.open(self.pages[self.page_index]) as src:
-                src.draft("RGB", (w, h))
-                src.thumbnail((w-20, h-45))
-                self.sheet_image = ImageTk.PhotoImage(src)
+            path = self.pages[self.page_index]
+            if self.sheet_path != path:
+                with Image.open(path) as src:
+                    src.draft("RGB", (1800, 1800))
+                    src.thumbnail((2400, 2400))
+                    self.sheet_source = src.copy()
+                self.sheet_path = path
+            src = self.sheet_source
+            scale = min(1, (w-20)/src.width, (h-45)/src.height)
+            size = max(1, round(src.width*scale)), max(1, round(src.height*scale))
+            self.sheet_image = ImageTk.PhotoImage(src.resize(size, Image.Resampling.LANCZOS, reducing_gap=2))
             c.create_image(w/2, h/2-14, image=self.sheet_image)
             text = f"{self.page_index+1} / {len(self.pages)}"
             if len(self.pages) > 1:
                 text += "   ·   点击翻页" if self.lang == "zh" else "   ·   Click for next"
-            c.create_text(w/2, h-17, text=text, fill="#E4AB63")
+            c.create_text(w/2, h-17, text=text, fill="#245D99")
         except OSError as exc:
-            c.create_text(w/2, h/2, text=str(exc), width=w-20, fill="#E4AB63")
+            c.create_text(w/2, h/2, text=str(exc), width=w-20, fill="#245D99")
 
     def select_input_folder(self):
         """
@@ -378,7 +390,7 @@ class ContactPanel:
             count = len(files)
             if count > 0:
                 text = f"✓ 找到 {count} 张照片" if self.lang == "zh" else f"✓ Found {count} photos"
-                self.file_count_label.config(text=text, foreground="#7DCBA5")
+                self.file_count_label.config(text=text, foreground="#237056")
             else:
                 text = "⚠ 文件夹中没有图片" if self.lang == "zh" else "⚠ No images in folder"
                 self.file_count_label.config(text=text, foreground="red")
@@ -658,6 +670,7 @@ class ContactPanel:
         EN: Handle generation completion
         CN: 生成完成回调
         """
+        self.sheet_path = self.sheet_source = None
         self.pages, self.page_index = pages, 0
         result_path = pages[0]
         self._redraw_sheet()

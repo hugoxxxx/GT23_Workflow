@@ -1,6 +1,7 @@
 # gui/panels/border_panel.py
 import os
 from gui.components.dispatch import Dispatcher
+from gui.components.split_view import SplitView, ResizeTimer
 from gui.components.composition import Composition
 from gui.components.share_options import ShareOptions
 from core.io.photos import FILE_PATTERN
@@ -72,6 +73,7 @@ class BorderPanel:
         self.v_offset_var = tk.IntVar(value=0)
         self.h_offset_var = tk.IntVar(value=0)
         
+        self.framing_var = tk.StringVar(value="fit")
         self.target_ratio_var = tk.StringVar(value="Original")
         self.theme_var = tk.StringVar(value="light")
         self.auto_detect_var = tk.BooleanVar(value=True)
@@ -120,7 +122,7 @@ class BorderPanel:
         CN: 设置用户界面
         """
         # EN: Create Two-Column Layout Container using PanedWindow / CN: 使用可拖动的 PanedWindow 创建双栏布局容器
-        self.main_container = ttk.Panedwindow(self.parent, orient=tk.HORIZONTAL)
+        self.main_container = SplitView(self.parent)
         self.main_container.pack(fill=BOTH, expand=YES, padx=4, pady=4)
         
         # EN: Left panel for scrollable settings and pinned bottom button / CN: 固定宽度的左侧容器
@@ -140,7 +142,7 @@ class BorderPanel:
         self.tabs = []
         for i in range(3):
             tab = ttk.Radiobutton(self.nav, variable=self.section, value=i,
-                command=self._show_section, bootstyle="warning-toolbutton")
+                command=self._show_section, bootstyle="primary-outline-toolbutton")
             tab.pack(side=LEFT, fill=X, expand=True, padx=1)
             self.tabs.append(tab)
         self.left_scrolled = ScrolledFrame(self.left_panel, autohide=True)
@@ -181,10 +183,10 @@ class BorderPanel:
         # self.input_folder_var initialized at top
         ttk.Entry(input_row, textvariable=self.input_folder_var, state="readonly").pack(side=LEFT, fill=X, expand=YES, padx=(0, 5))
         refresh_text = "刷新" if self.lang == "zh" else "Refresh"
-        self.refresh_button = ttk.Button(input_row, text=refresh_text, command=self.refresh_input_folder, bootstyle="light-outline", width=8)
+        self.refresh_button = ttk.Button(input_row, text=refresh_text, command=self.refresh_input_folder, bootstyle="dark-outline", width=8)
         self.refresh_button.pack(side=RIGHT, padx=(2, 5))
         browse_text = "浏览" if self.lang == "zh" else "Browse"
-        self.browse_button = ttk.Button(input_row, text=browse_text, command=self.select_input_folder, bootstyle="light-outline")
+        self.browse_button = ttk.Button(input_row, text=browse_text, command=self.select_input_folder, bootstyle="dark-outline")
         self.browse_button.pack(side=RIGHT)
         
         no_folder_text = "未选择文件夹" if self.lang == "zh" else "No folder selected"
@@ -200,7 +202,7 @@ class BorderPanel:
         out_row.pack(fill=X)
         
         ttk.Entry(out_row, textvariable=self.output_folder_var, state="readonly").pack(side=LEFT, fill=X, expand=YES, padx=(0, 5))
-        self.out_browse_btn = ttk.Button(out_row, text=browse_text, command=self.select_output_folder, bootstyle="light-outline")
+        self.out_browse_btn = ttk.Button(out_row, text=browse_text, command=self.select_output_folder, bootstyle="dark-outline")
         self.out_browse_btn.pack(side=RIGHT)
         self.share = ShareOptions(self.left_frame, self.lang, self.on_params_changed)
 
@@ -303,7 +305,7 @@ class BorderPanel:
         # EN: Process button / CN: 处理按钮 (Pinned to left frame bottom)
         process_text = "导出全部" if self.lang == "zh" else "Export all"
         self.process_button = ttk.Button(self.bottom_left_frame, text=process_text, 
-                                         command=self.on_process_click, bootstyle="warning", width=20)
+                                         command=self.on_process_click, bootstyle="primary", width=20)
         self.process_button.pack(fill=X, pady=(4, 2))
         self.stop_requested = False 
         
@@ -317,12 +319,14 @@ class BorderPanel:
 
         
         # EN: Pixel info label / CN: 像素规格标签
-        self.preview_info_label = ttk.Label(self.preview_frame, text="", foreground="#C5CDD5")
+        self.preview_info_label = ttk.Label(self.preview_frame, text="", foreground="#465467")
         self.preview_info_label.pack(anchor=NW, padx=2, pady=(0, 5))
         
         bg_color = ttk.Style().lookup("TFrame", "background")
-        self.preview_canvas = tk.Canvas(self.preview_frame, bg="#191C20", width=1, height=1, highlightthickness=0)
+        self.preview_canvas = tk.Canvas(self.preview_frame, width=1, height=1, highlightthickness=0)
+        self.preview_canvas.configure(background="#E2E7ED")
         self.preview_canvas.pack(fill=BOTH, expand=YES)
+        self.resize_timer = ResizeTimer(self.preview_canvas, self.redraw_preview)
         self.preview_canvas.bind("<Configure>", self.on_preview_resize)
 
         # EN: Thumbnail Strip (Xiaohongshu Mode) / CN: 样片条（小红书模式）
@@ -338,7 +342,7 @@ class BorderPanel:
         self.rotation_frame.pack(side=BOTTOM, pady=(2, 0))
         
         icon_font = ("Segoe UI", 14, "bold") if platform.system() == "Windows" else ("Helvetica", 14, "bold")
-        primary_color = "#E4AB63"
+        primary_color = "#245D99"
         
         self.rotate_left_btn = ttk.Label(self.rotation_frame, text="↺", font=icon_font, foreground=primary_color, cursor="hand2")
         self.rotate_left_btn.pack(side=LEFT, padx=15)
@@ -357,14 +361,14 @@ class BorderPanel:
         # EN: Log output / CN: 日志输出 (Now in right_frame)
         log_label_text = "处理日志" if self.lang == "zh" else "Processing Log"
         self.log_frame = ttk.Labelframe(self.right_frame, text=log_label_text, padding=5)
-        self.log_button = ttk.Button(self.rotation_frame, command=self._toggle_log, bootstyle="light-outline")
+        self.log_button = ttk.Button(self.rotation_frame, command=self._toggle_log, bootstyle="dark-outline")
         self.log_button.pack(side=RIGHT, padx=6)
         self.center_button = ttk.Button(self.rotation_frame, command=lambda: self.composer.move(0, 0),
-                                        bootstyle="light-outline")
+                                        bootstyle="dark-outline")
         self.center_button.pack(side=LEFT, padx=6)
         self.preview_frame.pack(fill=BOTH, expand=YES)
         self.composer = Composition(self.left_frame, self)
-        self.apply_all = ttk.Button(self.left_frame, command=self._sync_style, bootstyle="warning-outline")
+        self.apply_all = ttk.Button(self.left_frame, command=self._sync_style, bootstyle="primary-outline")
         self._show_section()
 
         self.log_text = scrolledtext.ScrolledText(self.log_frame, height=3, wrap=tk.WORD, state="disabled")
@@ -420,20 +424,30 @@ class BorderPanel:
         h = self.preview_canvas.winfo_height()
         if w <= 10 or h <= 10: return
         
-        self.preview_canvas.delete("all")
-        
-        if getattr(self, '_current_preview_pil', None):
-            img = self._current_preview_pil.copy()
-            img.thumbnail((w, h), Image.Resampling.LANCZOS)
+        c = self.preview_canvas
+        c.delete("guide")
+        source = getattr(self, "_current_preview_pil", None)
+        if source is not None:
+            ratio = min(1, w / source.width, h / source.height)
+            size = max(1, round(source.width * ratio)), max(1, round(source.height * ratio))
+            if (getattr(self, "_display_key", None) == (id(source), size)
+                    and c.find_withtag("photo")):
+                c.coords("photo", w//2, h//2)
+                return
+            img = source if size == source.size else source.resize(size, Image.Resampling.LANCZOS, reducing_gap=2)
             self._preview_img_ref = ImageTk.PhotoImage(img)
-            self.preview_canvas.create_image(w//2, h//2, image=self._preview_img_ref, anchor="center", tags="photo")
+            self._display_key = (id(source), size)
+            c.delete("all")
+            c.create_image(w//2, h//2, image=self._preview_img_ref, tags="photo")
         else:
+            c.delete("all")
+            self._display_key = None
             txt = "点击下方 ＋ 添加照片" if self.lang == "zh" else "Use + below to add photos"
             if getattr(self, '_is_loading_preview', False):
                 txt = "正在生成预览..." if self.lang == "zh" else "Rendering preview..."
             elif getattr(self, '_preview_error_msg', None):
                 txt = self._preview_error_msg
-            self.preview_canvas.create_text(w//2, h//2, text=txt, width=w-24, fill="#BAC1CA", anchor="center")
+            self.preview_canvas.create_text(w//2, h//2, text=txt, width=w-24, fill="#52637B", anchor="center")
 
     def on_preview_resize(self, event):
         """EN: Handle preview area resize / CN: 处理预览区域缩放"""
@@ -443,7 +457,8 @@ class BorderPanel:
         self._last_canvas_size = (w, h)
         if hasattr(self, "composer") and self.composer.drag:
             self.composer.end_slide(None)
-        self.redraw_preview()
+        self.preview_canvas.coords("photo", w//2, h//2)
+        self.resize_timer.schedule()
     
     def update_language(self, lang):
         """EN: Update UI language / CN: 更新界面语言"""
@@ -648,6 +663,7 @@ class BorderPanel:
             'film_combo': self.film_combo.get(),
             'sync_lr': bool(self.sync_lr_var.get()),
             'target_ratio': self.target_ratio_var.get(),
+            'framing': self.framing_var.get(),
             'font_spacing': self._get_int_safe(self.font_spacing_var, 0),
             'exif_global': bool(self.exif_global_var.get()),
             'branding': bool(self.use_lens_branding_var.get()),
@@ -693,7 +709,9 @@ class BorderPanel:
             if 'auto_detect' in cfg: set_val(self.auto_detect_var, cfg['auto_detect'])
             if 'film_combo' in cfg: set_val(self.film_combo, cfg['film_combo'])
             if 'sync_lr' in cfg: set_val(self.sync_lr_var, cfg['sync_lr'])
-            if 'target_ratio' in cfg: set_val(self.target_ratio_var, cfg['target_ratio'])
+            if 'target_ratio' in cfg:
+                set_val(self.target_ratio_var, cfg['target_ratio'])
+                set_val(self.framing_var, cfg.get('framing', 'fit'))
             if 'font_spacing' in cfg: set_val(self.font_spacing_var, cfg['font_spacing'])
             if 'branding' in cfg: set_val(self.use_lens_branding_var, cfg['branding'])
             
@@ -752,7 +770,8 @@ class BorderPanel:
             return
         self._is_loading_preview = True
         self._preview_error_msg = None
-        self.redraw_preview()
+        if self._current_preview_pil is None:
+            self.redraw_preview()
         self.controller.request_preview(path, self.film_list,
             lambda *args: self.ui.post(self._on_preview_success, *args),
             lambda *args: self.ui.post(self._on_preview_error, *args), self.share.settings())
@@ -828,6 +847,8 @@ class BorderPanel:
     def _on_ratio_changed_aesthetic(self, *args):
         if getattr(self, "_loading_state", False):
             return
+        if ":" not in self.target_ratio_var.get():
+            self.framing_var.set("fit")
         if hasattr(self, "composer"):
             self.composer.set_geometry(None)
         self.v_offset_var.set(0)
@@ -903,7 +924,7 @@ class BorderPanel:
 
     def _reset_export(self):
         self.progress.pack_forget()
-        self.process_button.config(state="normal", bootstyle="warning",
+        self.process_button.config(state="normal", bootstyle="primary",
             text="导出全部" if self.lang == "zh" else "Export all")
 
     def on_processing_complete(self, result):

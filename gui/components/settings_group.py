@@ -27,6 +27,9 @@ class SettingsGroup(ttk.Labelframe):
         
         self.lang = lang
         self.on_change = on_change
+        self.margin_fields = {}
+        self.margin_edge = 4500
+        self.updating_margins = False
         self.on_sync_similar = on_sync_similar
         self.vars = vars or {}
         
@@ -112,7 +115,7 @@ class SettingsGroup(ttk.Labelframe):
         row7.pack(fill=X, pady=(10, 0))
         self.sync_btn = ttk.Button(row7, 
                                  text="同步到同类图片 (画幅/旋转)" if self.lang == "zh" else "Apply to Similar Images",
-                                 bootstyle="light-outline",
+                                 bootstyle="dark-outline",
                                  command=self.on_sync_similar)
         self.sync_btn.pack(fill=X, pady=(0, 10))
         
@@ -128,12 +131,43 @@ class SettingsGroup(ttk.Labelframe):
         
         var = self.vars.get(key)
         if var:
+            if key in ("left", "right", "top", "bottom"):
+                # 显示最终像素；只在用户编辑时换算到 4500 基准，避免自动补白写回。
+                display = tk.StringVar(self, value=var.get())
+                self.margin_fields[key] = display
+                display.trace_add("write", lambda *_: self._edit_margin(key))
+                var = display
             entry = ttk.Entry(container, textvariable=var, width=12)
             entry.pack(side=LEFT, fill=X, expand=YES, padx=(0, 10))
             entry.bind("<Return>", lambda e: self.on_change())
             entry.bind("<FocusOut>", lambda e: self.on_change())
         
         return lbl
+
+    def _edit_margin(self, key):
+        if self.updating_margins:
+            return
+        raw = self.margin_fields[key].get().strip()
+        if len(raw) > 7 or not raw.isdecimal():
+            return
+        value = round(int(raw) * 4500 / self.margin_edge)
+        self.vars[key].set(str(value))
+        if key in ("left", "right") and self.vars["sync_lr"].get():
+            other = "right" if key == "left" else "left"
+            self.updating_margins = True
+            try:
+                self.margin_fields[other].set(raw)
+            finally:
+                self.updating_margins = False
+
+    def show_margins(self, values, edge):
+        self.margin_edge = edge
+        self.updating_margins = True
+        try:
+            for key, value in zip(("left", "right", "top", "bottom"), values):
+                self.margin_fields[key].set(str(value))
+        finally:
+            self.updating_margins = False
 
     def add_font_selector(self, parent, key):
         container = ttk.Frame(parent)
@@ -248,11 +282,11 @@ class AestheticGroup(ttk.Labelframe):
         
         # EN: Use primary color for actions / CN: 使用 primary 蓝调统一动作色彩
         self.btn_save = ttk.Button(preset_container, text="保存" if self.lang=="zh" else "Save", 
-                                  command=self._handle_save, bootstyle="light-outline", padding=(5, 2))
+                                  command=self._handle_save, bootstyle="dark-outline", padding=(5, 2))
         self.btn_save.pack(side=LEFT, padx=2)
         
         self.btn_delete = ttk.Button(preset_container, text="删除" if self.lang=="zh" else "Del", 
-                                    command=self._handle_delete, bootstyle="light-outline", padding=(5, 2))
+                                    command=self._handle_delete, bootstyle="dark-outline", padding=(5, 2))
         self.btn_delete.pack(side=LEFT, padx=2)
 
         # Row 1 for Target Ratio
