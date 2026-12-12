@@ -18,12 +18,9 @@ class MetadataHandler:
         self.films_path = self._resolve_config_path(films_config)
         self.contact_path = self._resolve_config_path(contact_config)
 
-        with open(self.layout_path, 'r', encoding='utf-8') as f:
-            self.layout_db = json.load(f)
-        with open(self.films_path, 'r', encoding='utf-8') as f:
-            self.films_map = json.load(f)
-        with open(self.contact_path, 'r', encoding='utf-8') as f:
-            self.contact_layouts = json.load(f)
+        self.layout_db = self._read_config(self.layout_path)
+        self.films_map = self._read_config(self.films_path)
+        self.contact_layouts = self._read_config(self.contact_path)
 
         # --- [精准重构] 扁平化特征映射表：匹配即所得 ---
         # CN: 将 edge_code 和 color 直接绑定到特征词上，实现一次匹配全属性交付
@@ -105,15 +102,24 @@ class MetadataHandler:
         candidates.append(os.path.join(os.path.dirname(base_dir), 'config', filename))
 
         for path in candidates:
-            if os.path.exists(path):
+            if os.path.isfile(path):
                 return path
+        raise FileNotFoundError(filename)
 
-        for path in candidates:
-            if os.path.exists(path):
-                return path
-
-        raise FileNotFoundError(f"Config file not found: {filename}. Tried: {candidates}")
-
+    @staticmethod
+    def _read_config(path):
+        import logging
+        default = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", os.path.basename(path))
+        for candidate in dict.fromkeys((path, default)):
+            try:
+                with open(candidate, encoding="utf-8-sig") as f:
+                    config = json.load(f)
+                if not isinstance(config, dict) or not config or not all(isinstance(v, dict) for v in config.values()):
+                    raise ValueError("配置格式错误")
+                return config
+            except (ValueError, OSError) as exc:
+                logging.warning("无法读取配置 %s: %s", candidate, exc)
+        raise ValueError(f"没有可用的配置文件 {path}")
 
     def match_film(self, raw_input):
         if not raw_input:
@@ -196,6 +202,8 @@ class MetadataHandler:
         # --- 布局参数计算 (完全保留) ---
         with Image.open(img_path) as img:
             w, h = img.size
+            if img.getexif().get(274) in (5, 6, 7, 8):
+                w, h = h, w
             ratio = max(w, h) / min(w, h)
             is_portrait = h > w
 
@@ -227,6 +235,8 @@ class MetadataHandler:
     def detect_batch_layout(self, img_paths):
         with Image.open(img_paths[0]) as img:
             w, h = img.size
+            if img.getexif().get(274) in (5, 6, 7, 8):
+                w, h = h, w
             ratio = max(w, h) / min(w, h)
             is_portrait = h > w
         

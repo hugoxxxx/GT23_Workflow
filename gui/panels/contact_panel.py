@@ -1,3 +1,4 @@
+from gui.components.dispatch import Dispatcher
 # gui/panels/contact_panel.py
 """
 EN: Contact Sheet panel for GUI (tkinter version)
@@ -31,11 +32,13 @@ class ContactPanel:
             lang: UI language ("zh" or "en") / 界面语言（"zh" 或 "en"）
         """
         self.parent = parent
+        self.ui = Dispatcher(parent)
         self.worker_thread = None
         self.film_list = []
         self.lang = lang  # EN: Use provided language / CN: 使用传入的语言
         self.meta = MetadataHandler()  # EN: Initialize metadata handler / CN: 初始化元数据处理器
         self.setup_ui()
+        self.auto_detect_photos_in()
         self.load_film_library()
     
     def setup_ui(self):
@@ -48,7 +51,7 @@ class ContactPanel:
         self.main_container.pack(fill=BOTH, expand=YES, padx=10, pady=10)
         
         # EN: Left panel for scrollable settings and pinned bottom button / CN: 固定宽度的左侧容器
-        self.left_panel = ttk.Frame(self.main_container, width=750)
+        self.left_panel = ttk.Frame(self.main_container, width=540)
         self.left_panel.pack_propagate(False)
         self.main_container.add(self.left_panel, weight=0)
         
@@ -75,7 +78,7 @@ class ContactPanel:
         self.format_frame.pack(side=LEFT, fill=BOTH, expand=YES, padx=(0, 5))
         
         self.format_var = ttk.StringVar(value="")
-        format_label = ttk.Label(self.format_frame, textvariable=self.format_var, font=("Microsoft YaHei UI", 11, "bold"), foreground="#2780e3")
+        format_label = ttk.Label(self.format_frame, textvariable=self.format_var, font=("Microsoft YaHei UI", 11, "bold"), foreground="#E4AB63")
         format_label.pack(side=LEFT, anchor=W, pady=5)
         
         # EN: State flag for half-frame / CN: 半格模式状态标志
@@ -123,11 +126,11 @@ class ContactPanel:
         
         # EN: Refresh button / CN: 刷新按钮
         refresh_text = "刷新" if self.lang == "zh" else "Refresh"
-        self.refresh_button = ttk.Button(input_row, text=refresh_text, command=self.refresh_format, bootstyle="info-outline", width=8)
+        self.refresh_button = ttk.Button(input_row, text=refresh_text, command=self.refresh_format, bootstyle="light-outline", width=8)
         self.refresh_button.pack(side=RIGHT, padx=(2, 5))
         
         browse_text = "浏览" if self.lang == "zh" else "Browse"
-        self.browse_button = ttk.Button(input_row, text=browse_text, command=self.select_input_folder, bootstyle="info-outline")
+        self.browse_button = ttk.Button(input_row, text=browse_text, command=self.select_input_folder, bootstyle="light-outline")
         self.browse_button.pack(side=RIGHT)
         
         no_folder_text = "未选择文件夹" if self.lang == "zh" else "No folder selected"
@@ -135,7 +138,6 @@ class ContactPanel:
         self.file_count_label.pack(anchor=W)
         
         # EN: Auto-detect photos_in / CN: 自动检测 photos_in
-        self.auto_detect_photos_in()
         
         # EN: Film selection / CN: 胶片选择
         film_info_text = "胶片信息" if self.lang == "zh" else "Film Information"
@@ -182,9 +184,6 @@ class ContactPanel:
         self.show_exif_check = ttk.Checkbutton(options_row, text=exif_text, variable=self.show_exif_var, bootstyle="round-toggle")
         self.show_exif_check.pack(side=LEFT)
 
-        self.show_exif_check = ttk.Checkbutton(options_row, text=exif_text, variable=self.show_exif_var, bootstyle="round-toggle")
-        self.show_exif_check.pack(side=LEFT)
-
         # 2. EN: Sorting / CN: 图片排序
         sort_row = ttk.Frame(self.film_info_frame)
         sort_row.pack(fill=X, pady=5)
@@ -200,8 +199,8 @@ class ContactPanel:
         # EN: Generate button / CN: 生成按钮
         generate_text = "全卷缩略图" if self.lang == "zh" else "Contact Sheet"
         self.generate_button = ttk.Button(self.bottom_left_frame, text=generate_text, 
-                                         command=self.start_generation, bootstyle="success", width=30)
-        self.generate_button.pack(pady=(5, 5))
+                                         command=self.start_generation, bootstyle="warning", width=30)
+        self.generate_button.pack(fill=X, pady=(5, 5))
         
         self.progress = ttk.Progressbar(self.bottom_left_frame, mode="indeterminate", bootstyle="success-striped")
         self.progress.pack(fill=X, pady=(0, 5))
@@ -210,12 +209,47 @@ class ContactPanel:
         # EN: Log output / CN: 日志输出 (Now in right_frame)
         log_text = "生成日志" if self.lang == "zh" else "Generation Log"
         self.log_frame = ttk.Labelframe(self.right_frame, text=log_text, padding=5)
-        self.log_frame.pack(fill=BOTH, expand=YES, pady=(0, 10))
+        self.log_frame.pack(side=BOTTOM, fill=X, pady=(6, 0))
+        self.sheet = tk.Canvas(self.right_frame, bg="#191C20", width=1, height=1, highlightthickness=0)
+        self.sheet.pack(fill=BOTH, expand=YES)
+        self.pages = []
+        self.page_index = 0
+        self.sheet.bind("<Configure>", self._redraw_sheet)
+        self.sheet.bind("<Button-1>", self._next_page)
         
         # EN: Set minimum height for log area / CN: 设置日志区域最小高度
-        self.log_text = scrolledtext.ScrolledText(self.log_frame, height=25, wrap=tk.WORD, state="disabled")
+        self.log_text = scrolledtext.ScrolledText(self.log_frame, height=4, wrap=tk.WORD, state="disabled")
         self.log_text.pack(fill=BOTH, expand=YES, padx=2, pady=2)
     
+    def _next_page(self, event):
+        if self.pages:
+            self.page_index = (self.page_index + 1) % len(self.pages)
+            self._redraw_sheet()
+
+    def _redraw_sheet(self, event=None):
+        from PIL import Image, ImageTk
+        c = self.sheet
+        w, h = c.winfo_width(), c.winfo_height()
+        if w < 60 or h < 60:
+            return
+        c.delete("all")
+        if not self.pages:
+            hint = "生成后在这里查看索引页" if self.lang == "zh" else "Generated sheets appear here"
+            c.create_text(w/2, h/2, text=hint, fill="#BCC3CA")
+            return
+        try:
+            with Image.open(self.pages[self.page_index]) as src:
+                src.draft("RGB", (w, h))
+                src.thumbnail((w-20, h-45))
+                self.sheet_image = ImageTk.PhotoImage(src)
+            c.create_image(w/2, h/2-14, image=self.sheet_image)
+            text = f"{self.page_index+1} / {len(self.pages)}"
+            if len(self.pages) > 1:
+                text += "   ·   点击翻页" if self.lang == "zh" else "   ·   Click for next"
+            c.create_text(w/2, h-17, text=text, fill="#E4AB63")
+        except OSError as exc:
+            c.create_text(w/2, h/2, text=str(exc), width=w-20, fill="#E4AB63")
+
     def select_input_folder(self):
         """
         EN: Open folder selection dialog
@@ -260,14 +294,15 @@ class ContactPanel:
         CN: 从文件夹中的第一张照片检测画幅
         """
         try:
-            files = [f for f in os.listdir(folder) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
+            files = [f for f in os.listdir(folder) if f.lower().endswith((".jpg", ".jpeg", ".png"))]
+            self.detected_format = ""
+            self.format_var.set("—")
             if files:
-                img_path = os.path.join(folder, files[0])
                 detected_format = self.meta.detect_batch_layout([os.path.join(folder, f) for f in sorted(files)])
                 if detected_format:
                     self.detected_format = detected_format
                     # EN: Display only format code / CN: 只显示画幅代码
-                    self.format_var.set(detected_format)
+                    self.format_var.set({"135_6x9":"135", "645_6x8_43":"645", "6x7_4x5":"6×7", "6x6":"6×6"}.get(detected_format, detected_format))
                     
                     # EN: Show/hide orientation frame based on format / CN: 根据画幅显示/隐藏方向选择
                     if detected_format in ["645_6x8_43", "135HF"]:
@@ -280,8 +315,10 @@ class ContactPanel:
                         self.half_frame_var.set(True)
                     else:
                         self.half_frame_var.set(False)
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            self.detected_format = ""
+            self.format_var.set("—")
+            self.log(str(exc))
 
     def on_hf_toggle(self):
         """EN: Handle Half-Frame toggle / CN: 处理半格模式开关切换"""
@@ -294,7 +331,7 @@ class ContactPanel:
         else:
             # EN: Revert to 135_6x9 or detect again / CN: 切回 135_6x9 或重新检测
             self.detected_format = "135_6x9"
-            self.format_var.set("135_6x9")
+            self.format_var.set("135")
             self.orientation_frame.pack_forget()
             msg = "已关闭半格模式 / Standard 135 Mode" if self.lang == "zh" else "Half-Frame Mode OFF"
         self.log(f"✓ {msg}")
@@ -340,7 +377,7 @@ class ContactPanel:
             count = len(files)
             if count > 0:
                 text = f"✓ 找到 {count} 张照片" if self.lang == "zh" else f"✓ Found {count} photos"
-                self.file_count_label.config(text=text, foreground="green")
+                self.file_count_label.config(text=text, foreground="#7DCBA5")
             else:
                 text = "⚠ 文件夹中没有图片" if self.lang == "zh" else "⚠ No images in folder"
                 self.file_count_label.config(text=text, foreground="red")
@@ -354,6 +391,7 @@ class ContactPanel:
         CN: 更新界面语言
         """
         self.lang = lang
+        self._redraw_sheet()
         
         if lang == "zh":
             self.format_frame.config(text="画幅")
@@ -568,7 +606,7 @@ class ContactPanel:
         self.worker_thread = threading.Thread(
             target=self.generation_worker,
             args=(params,),
-            daemon=True
+            daemon=False
         )
         self.worker_thread.start()
     
@@ -582,7 +620,7 @@ class ContactPanel:
             
             # EN: Progress callback / CN: 进度回调
             def progress_update(message):
-                self.parent.after(0, lambda msg=message: self.log(msg))
+                self.ui.post(lambda msg=message: self.log(msg))
             
             # EN: Create contact sheet instance / CN: 创建缩略图生成器实例
             contact = ContactSheetPro()
@@ -605,20 +643,23 @@ class ContactPanel:
             
             if result['success']:
                 progress_update(f"{len(result['output_paths'])} 页 / pages · {result['frames_count']} 张 / frames")
-                self.parent.after(0, lambda path=result['output_path']: self.on_generation_complete(path))
+                self.ui.post(self.on_generation_complete, result["output_paths"])
             else:
-                self.parent.after(0, lambda msg=result['message']: self.on_generation_error(msg))
+                self.ui.post(lambda msg=result['message']: self.on_generation_error(msg))
                 
         except Exception as e:
             import traceback
             error_msg = f"{str(e)}\n\n{traceback.format_exc()}"
-            self.parent.after(0, lambda msg=error_msg: self.on_generation_error(msg))
+            self.ui.post(lambda msg=error_msg: self.on_generation_error(msg))
     
-    def on_generation_complete(self, result_path):
+    def on_generation_complete(self, pages):
         """
         EN: Handle generation completion
         CN: 生成完成回调
         """
+        self.pages, self.page_index = pages, 0
+        result_path = pages[0]
+        self._redraw_sheet()
         self.progress.stop()
         self.progress.pack_forget()
         self.generate_button.config(state="normal")

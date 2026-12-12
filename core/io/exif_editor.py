@@ -55,31 +55,13 @@ class ExifEditor:
             if data.get('LensModel'):
                 exif_dict["Exif"][piexif.ExifIFD.LensModel] = str(data['LensModel']).encode('utf-8')
             
-            if data.get('ISO'):
-                try: 
-                    exif_dict["Exif"][piexif.ExifIFD.ISOSpeedRatings] = int(float(data['ISO']))
-                except: pass
-            
-            shutter = data.get('ExposureTimeStr')
-            if shutter:
-                try:
-                    if "/" in shutter:
-                        num, den = map(int, shutter.split("/"))
-                        exif_dict["Exif"][piexif.ExifIFD.ExposureTime] = (num, den)
-                    else:
-                        val = float(shutter)
-                        f = Fraction(val).limit_denominator(1000000)
-                        exif_dict["Exif"][piexif.ExifIFD.ExposureTime] = (f.numerator, f.denominator)
-                except: pass
-            
-            aperture = data.get('FNumber')
-            if aperture:
-                try:
-                    val = float(aperture)
-                    # EN: FNumber is stored as rational (value * 100 / 100)
-                    # CN: 光圈值以有理数存储
-                    exif_dict["Exif"][piexif.ExifIFD.FNumber] = (int(val * 100), 100)
-                except: pass
+            if data.get("ISO"):
+                exif_dict["Exif"][piexif.ExifIFD.ISOSpeedRatings] = int(float(data["ISO"]))
+            for key, tag in (("ExposureTimeStr", piexif.ExifIFD.ExposureTime),
+                             ("FNumber", piexif.ExifIFD.FNumber)):
+                if data.get(key):
+                    number = Fraction(str(data[key])).limit_denominator(1000000)
+                    exif_dict["Exif"][tag] = (number.numerator, number.denominator)
 
             # EN: Cleanup thumbnail to avoid size issues / CN: 清理缩略图以减小体积并避免冲突
             if "thumbnail" in exif_dict: 

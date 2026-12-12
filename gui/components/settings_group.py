@@ -112,50 +112,10 @@ class SettingsGroup(ttk.Labelframe):
         row7.pack(fill=X, pady=(10, 0))
         self.sync_btn = ttk.Button(row7, 
                                  text="同步到同类图片 (画幅/旋转)" if self.lang == "zh" else "Apply to Similar Images",
-                                 bootstyle="outline-primary",
+                                 bootstyle="light-outline",
                                  command=self.on_sync_similar)
         self.sync_btn.pack(fill=X, pady=(0, 10))
         
-        # --- EN: VERTICAL OFFSET / CN: 垂直平移 (上下) ---
-        v_offset_container = ttk.Frame(self)
-        v_offset_container.pack(fill=X, pady=2)
-        v_label = ttk.Label(v_offset_container, text=self._get_label_text("v_offset"), width=15)
-        v_label.pack(side=LEFT)
-        v_var = self.vars.get("v_offset")
-        if v_var:
-            def _on_v_scale(val):
-                v_var.set(int(float(val)))
-                self.on_change()
-            
-            v_scale = ttk.Scale(v_offset_container, from_=-100, to=100, variable=v_var, 
-                              orient=HORIZONTAL, command=_on_v_scale)
-            v_scale.pack(side=LEFT, fill=X, expand=YES, padx=(0, 10))
-            v_entry = ttk.Entry(v_offset_container, textvariable=v_var, width=5)
-            v_entry.pack(side=LEFT, padx=(0, 5))
-            v_entry.bind("<Return>", lambda e: self.on_change())
-            v_entry.bind("<FocusOut>", lambda e: self.on_change())
-        self.v_label = v_label
-
-        # --- EN: HORIZONTAL OFFSET / CN: 水平平移 (左右) ---
-        h_offset_container = ttk.Frame(self)
-        h_offset_container.pack(fill=X, pady=2)
-        h_label = ttk.Label(h_offset_container, text=self._get_label_text("h_offset"), width=15)
-        h_label.pack(side=LEFT)
-        h_var = self.vars.get("h_offset")
-        if h_var:
-            def _on_h_scale(val):
-                h_var.set(int(float(val)))
-                self.on_change()
-                
-            h_scale = ttk.Scale(h_offset_container, from_=-100, to=100, variable=h_var, 
-                              orient=HORIZONTAL, command=_on_h_scale)
-            h_scale.pack(side=LEFT, fill=X, expand=YES, padx=(0, 10))
-            h_entry = ttk.Entry(h_offset_container, textvariable=h_var, width=5)
-            h_entry.pack(side=LEFT, padx=(0, 5))
-            h_entry.bind("<Return>", lambda e: self.on_change())
-            h_entry.bind("<FocusOut>", lambda e: self.on_change())
-        self.h_label = h_label
-
         self.update_labels()
 
     def add_setting(self, parent, key, col):
@@ -206,14 +166,14 @@ class SettingsGroup(ttk.Labelframe):
 
     def _get_label_text(self, key):
         mapping = {
-            "left": ("左边框 (px)", "Left Border (px)"),
-            "right": ("右边框 (px)", "Right Border (px)"),
-            "top": ("顶部边框 (px)", "Top Border (px)"),
-            "bottom": ("底部边框 (px)", "Bottom Border (px)"),
-            "font": ("型号字号 (px)", "Model Font Size (px)"),
-            "font_sub": ("参数字号 (px)", "Param Font Size (px)"),
-            "font_offset": ("文字垂直偏移 (px)", "Text Vertical Offset (px)"),
-            "font_spacing": ("行间距 (px)", "Line Spacing (px)"),
+            "left": ("左边距", "Left"),
+            "right": ("右边距", "Right"),
+            "top": ("上边距", "Top"),
+            "bottom": ("下边距", "Bottom"),
+            "font": ("主字号", "Main"),
+            "font_sub": ("副字号", "Sub"),
+            "font_offset": ("文字偏移", "Text Y"),
+            "font_spacing": ("行距", "Spacing"),
             "font_main_path": ("主标题字体", "Main Title Font"),
             "font_sub_path": ("副标题字体", "Subtitle Font"),
             "v_offset": ("垂直平移 (上下)", "Vertical Offset (U/D)"),
@@ -224,10 +184,8 @@ class SettingsGroup(ttk.Labelframe):
 
     def update_language(self, lang):
         self.lang = lang
-        self.config(text="高级设置" if lang == "zh" else "Advanced Settings")
+        self.config(text="边距与排版  ·  px" if lang == "zh" else "Margins & type  ·  px")
         self.update_labels()
-        self._update_theme_combo_values()
-        self._update_ratio_combo_values()
         if hasattr(self, 'branding_toggle'):
             self.branding_toggle.config(text="开启镜头专属标识" if lang == "zh" else "Enable Lens Branding")
         if hasattr(self, 'sync_lr_toggle'):
@@ -243,73 +201,15 @@ class SettingsGroup(ttk.Labelframe):
         self.font_label.config(text=self._get_label_text("font"))
         self.font_sub_label.config(text=self._get_label_text("font_sub"))
         self.font_offset_label.config(text=self._get_label_text("font_offset"))
+        self.font_spacing_label.config(text=self._get_label_text("font_spacing"))
         
         # Adjust widths for English
         for lbl in [self.left_label, self.right_label, self.top_label, self.bottom_label, 
                     self.font_label, self.font_sub_label, self.font_offset_label, 
                     self.font_main_path_label, self.font_sub_path_label,
-                    self.v_label, self.h_label]:
-            lbl.configure(width=20 if self.lang == "en" else 15)
+                    self.font_spacing_label]:
+            lbl.configure(width=9 if self.lang == "en" else 8)
 
-    def _update_theme_combo_values(self):
-        """
-        EN: Update theme combo box values with current language
-        CN: 使用当前语言更新主题下拉框选项
-        """
-        if not hasattr(self, 'theme_combo'): return
-        
-        if self.lang == "zh":
-            themes = ["浅色", "深色", "磨砂玻璃", "石板青", "马卡龙", "彩虹", "樱花粉"]
-        else:
-            themes = ["Default", "Dark Mode", "Frosted Glass", "Slate Teal", "Macaron", "Rainbow", "Sakura"]
-
-        theme_var = self.vars.get("theme") 
-        if not theme_var: return
-        
-        current = theme_var.get()
-        self.theme_combo['values'] = themes
-
-        # EN: Try to maintain selection / CN: 尝试保持之前的选择
-        selected = False
-        if current:
-            for i, theme in enumerate(themes):
-                # EN: Search by keyword / CN: 通过关键词搜索进行对齐
-                for kw in ["Light", "Default", "Dark", "Macaron", "Rainbow", "Frosted", "Glass", "浅色", "深色", "马卡龙", "彩虹", "磨砂"]:
-                    if kw.lower() in current.lower() and kw.lower() in theme.lower():
-                        if "Rainbow" in current and "Rainbow" not in theme: continue
-                        if "彩虹" in current and "彩虹" not in theme: continue
-                        self.theme_combo.current(i)
-                        selected = True
-                        break
-                if selected: break
-
-        if not selected and themes:
-            self.theme_combo.current(0)
-            
-    def _update_ratio_combo_values(self):
-        """
-        EN: Update ratio combo box values with current language
-        CN: 使用当前语言更新比例下拉框选项
-        """
-        if not hasattr(self, 'ratio_combo'): return
-        
-        if self.lang == "zh":
-            ratios = ["原图 (自由)", "1:1 (微信朋友圈)", "3:4 (小红书)", "4:3", "5:7 (Instagram)", "4:5", "9:16", "3:2", "16:9"]
-        else:
-            ratios = ["Original", "1:1 (WeChat)", "3:4 (LittleRedBook)", "4:3", "5:7 (Instagram)", "4:5", "9:16", "3:2", "16:9"]
-
-        self.ratio_combo['values'] = ratios
-        
-        current = self.vars.get("target_ratio").get()
-        # EN: Handle initial selection / CN: 处理初始选择
-        found = False
-        for i, r in enumerate(ratios):
-            if current in r or (current == "Original" and "Original" in r):
-                self.ratio_combo.current(i)
-                found = True
-                break
-        if not found and ratios:
-            self.ratio_combo.current(0)
 
 class AestheticGroup(ttk.Labelframe):
     """
@@ -342,17 +242,17 @@ class AestheticGroup(ttk.Labelframe):
         self.preset_label = ttk.Label(preset_container, text="我的预设" if self.lang == "zh" else "My Presets")
         self.preset_label.pack(side=LEFT)
         
-        self.preset_combo = ttk.Combobox(preset_container, state="readonly", width=22)
-        self.preset_combo.pack(side=LEFT, padx=(10, 5))
+        self.preset_combo = ttk.Combobox(preset_container, state="readonly", width=5)
+        self.preset_combo.pack(side=LEFT, expand=True, fill=X, padx=(10, 5))
         self.preset_combo.bind("<<ComboboxSelected>>", self._handle_preset_selected)
         
         # EN: Use primary color for actions / CN: 使用 primary 蓝调统一动作色彩
         self.btn_save = ttk.Button(preset_container, text="保存" if self.lang=="zh" else "Save", 
-                                  command=self._handle_save, bootstyle="outline-primary", padding=(5, 2))
+                                  command=self._handle_save, bootstyle="light-outline", padding=(5, 2))
         self.btn_save.pack(side=LEFT, padx=2)
         
         self.btn_delete = ttk.Button(preset_container, text="删除" if self.lang=="zh" else "Del", 
-                                    command=self._handle_delete, bootstyle="outline-primary", padding=(5, 2))
+                                    command=self._handle_delete, bootstyle="light-outline", padding=(5, 2))
         self.btn_delete.pack(side=LEFT, padx=2)
 
         # Row 1 for Target Ratio
@@ -370,7 +270,6 @@ class AestheticGroup(ttk.Labelframe):
             self.ratio_combo = ttk.Combobox(ratio_container, textvariable=ratio_var, state="readonly", width=25)
             self.ratio_combo.pack(side=LEFT, fill=X, expand=YES, padx=(10, 0))
             self.ratio_combo.bind("<<ComboboxSelected>>", lambda e: self.on_change())
-            self._update_ratio_combo_values()
 
         # Row 2 for Border Theme
         row2 = ttk.Frame(self)
@@ -387,54 +286,42 @@ class AestheticGroup(ttk.Labelframe):
             self.theme_combo = ttk.Combobox(theme_container, textvariable=theme_var, state="readonly", width=25)
             self.theme_combo.pack(side=LEFT, fill=X, expand=YES, padx=(10, 0))
             self.theme_combo.bind("<<ComboboxSelected>>", lambda e: self.on_change())
-            self._update_theme_combo_values()
+        self._update_theme_combo_values()
+        self._update_ratio_combo_values()
 
         self.update_labels()
 
     def update_language(self, lang):
         self.lang = lang
-        self.config(text="主题与比例" if lang == "zh" else "Theme & Aspect")
-        self.update_labels()
         self._update_theme_combo_values()
         self._update_ratio_combo_values()
+        self.btn_save.config(text="保存" if lang == "zh" else "Save")
+        self.btn_delete.config(text="删除" if lang == "zh" else "Del")
+        self.config(text="主题与比例" if lang == "zh" else "Theme & Aspect")
+        self.update_labels()
 
     def update_labels(self):
         self.theme_label.config(text="边框主题" if self.lang == "zh" else "Border Theme")
         self.ratio_label.config(text="目标比例" if self.lang == "zh" else "Target Ratio")
         self.preset_label.config(text="我的预设" if self.lang == "zh" else "My Presets")
         for lbl in [self.theme_label, self.ratio_label, self.preset_label]:
-            lbl.configure(width=20 if self.lang == "en" else 15)
+            lbl.configure(width=9 if self.lang == "en" else 8)
 
     def _update_theme_combo_values(self):
         if not hasattr(self, 'theme_combo'): return
-        themes = ["浅色", "深色", "磨砂玻璃", "石板青", "马卡龙", "彩虹", "樱花粉"] if self.lang == "zh" else \
-                 ["Default", "Dark Mode", "Frosted Glass", "Slate Teal", "Macaron", "Rainbow", "Sakura"]
-        self.theme_combo['values'] = themes
-        
-        theme_var = self.vars.get("theme")
-        if theme_var and theme_var.get():
-            current = theme_var.get()
-            for i, theme in enumerate(themes):
-                for kw in ["Light", "Default", "Dark", "Macaron", "Rainbow", "Frosted", "Glass", "石板", "Teal", "浅色", "深色", "马卡龙", "彩虹", "磨砂", "樱花", "Sakura"]:
-                    if kw.lower() in current.lower() and kw.lower() in theme.lower():
-                        self.theme_combo.current(i)
-                        return
-            self.theme_combo.current(0)
+        names = (["浅色", "深色", "磨砂玻璃", "石板青", "马卡龙", "彩虹", "樱花粉"],
+                 ["Default", "Dark Mode", "Frosted Glass", "Slate Teal", "Macaron", "Rainbow", "Sakura"])
+        current = self.vars["theme"].get()
+        index = next((items.index(current) for items in names if current in items), 0)
+        self.theme_combo["values"] = names[int(self.lang != "zh")]
+        self.theme_combo.current(index)
 
     def _update_ratio_combo_values(self):
-        if not hasattr(self, 'ratio_combo'): return
-        ratios = ["原图 (自由)", "1:1 (微信朋友圈)", "3:4 (小红书)", "4:3", "5:7 (Instagram)", "4:5", "9:16", "3:2", "16:9"] if self.lang == "zh" else \
-                 ["Original", "1:1 (WeChat)", "3:4 (LittleRedBook)", "4:3", "5:7 (Instagram)", "4:5", "9:16", "3:2", "16:9"]
-        self.ratio_combo['values'] = ratios
-        
-        ratio_var = self.vars.get("target_ratio")
-        if ratio_var and ratio_var.get():
-            current = ratio_var.get()
-            for i, r in enumerate(ratios):
-                if current.split(' (')[0] in r:
-                    self.ratio_combo.current(i)
-                    return
-            self.ratio_combo.current(0)
+        first = "原图 (自由)" if self.lang == "zh" else "Original"
+        values = [first, "1:1", "3:4", "4:3", "5:7", "7:5", "4:5", "5:4", "9:16", "3:2", "2:3", "16:9"]
+        self.ratio_combo["values"] = values
+        value = self.vars["target_ratio"].get().split(" ")[0]
+        self.ratio_combo.set(value if ":" in value else first)
 
     def _handle_preset_selected(self, event):
         name = self.preset_combo.get()

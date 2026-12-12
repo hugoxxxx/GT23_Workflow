@@ -52,13 +52,13 @@ class ExifGroup(ttk.Labelframe):
         self.fav_label = ttk.Label(fav_container, text="机型预设" if self.lang == "zh" else "Presets", width=8)
         self.fav_label.pack(side=LEFT, padx=(2, 0))
         
-        self.fav_combo = ttk.Combobox(fav_container, state="readonly", width=30)
+        self.fav_combo = ttk.Combobox(fav_container, state="readonly", width=8)
         self.fav_combo.pack(side=LEFT, padx=5, fill=X, expand=YES)
         self.fav_combo.bind("<<ComboboxSelected>>", self._handle_fav_selected)
         
         # EN: Use primary blue for consistent action color / CN: 使用 primary 蓝调统一动作色彩
         self.btn_fav = ttk.Button(fav_container, text="收藏" if self.lang=="zh" else "Fav", 
-                                 command=self._handle_save_fav, bootstyle="outline-primary", padding=(8, 2))
+                                 command=self._handle_save_fav, bootstyle="light-outline", padding=(8, 2))
         self.btn_fav.pack(side=LEFT, padx=(0, 10))
 
         # EN: Global Sync Switch (Master) / CN: 全局同步主开关
@@ -95,7 +95,7 @@ class ExifGroup(ttk.Labelframe):
 
     def add_field(self, parent, label_text, key, col):
         container = ttk.Frame(parent)
-        container.grid(row=0, column=col, sticky=EW)
+        container.grid(row=col, column=0, columnspan=2, sticky=EW, pady=2)
         self.fields[key] = container # Store for visibility control
         
         # Visibility toggle
@@ -110,12 +110,21 @@ class ExifGroup(ttk.Labelframe):
         if var:
             entry = ttk.Entry(container, textvariable=var, width=18)
             entry.pack(side=LEFT, padx=(0, 10), fill=X, expand=YES)
+            entry.bind("<FocusOut>", lambda e: self.on_change())
             entry.bind("<Return>", lambda e: self.on_change())
 
     def update_language(self, lang):
         self.lang = lang
         title = "手动 EXIF 覆盖 (留空则读取原图)" if lang == "zh" else "Manual EXIF Overrides (Leave blank to use file EXIF)"
         self.config(text=title)
+        self.fav_label.config(text="机型预设" if lang == "zh" else "Presets")
+        self.btn_fav.config(text="收藏" if lang == "zh" else "Save")
+        self.global_sync_check.config(text="全局应用 EXIF" if lang == "zh" else "Use EXIF for all")
+        names = {"make":"品牌", "model":"机型", "shutter":"快门", "aperture":"光圈", "iso":"ISO", "lens":"镜头"}
+        for key, row in self.fields.items():
+            for widget in row.winfo_children():
+                if isinstance(widget, ttk.Label):
+                    widget.configure(text=names.get(key, key) if lang == "zh" else key.title())
 
     def set_field_state(self, key, state):
         """EN: Toggle field state (normal/disabled) / CN: 切换字段状态 (正常/禁用)"""

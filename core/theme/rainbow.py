@@ -1,5 +1,4 @@
-import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 from .base import BaseTheme
 
 class RainbowTheme(BaseTheme):
@@ -25,9 +24,7 @@ class RainbowTheme(BaseTheme):
             (120, 240, 120), (100, 230, 245), (100, 160, 255), (200, 100, 255)
         ]
         
-        canvas = Image.new("RGB", (w, h))
-        pixels = np.zeros((h, w, 3), dtype=np.uint8)
-        
+        pixels = []
         for x in range(w):
             pos = t_start + (x / w) * (t_end - t_start)
             num_segments = len(colors) - 1
@@ -42,6 +39,8 @@ class RainbowTheme(BaseTheme):
             g = int(c1[1] + (c2[1] - c1[1]) * t)
             b = int(c1[2] + (c2[2] - c1[2]) * t)
             
-            pixels[:, x, :] = [r, g, b]
+            pixels.append((r, g, b))
             
-        return Image.fromarray(pixels)
+        strip = Image.new("RGB", (w, 1))
+        strip.putdata(pixels)
+        return strip.resize((w, h), Image.Resampling.NEAREST)

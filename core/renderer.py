@@ -7,7 +7,7 @@ from utils.config_manager import config_manager
 
 try:
     import cairosvg
-except ImportError:
+except (ImportError, OSError):
     cairosvg = None
 
 try:
@@ -84,6 +84,9 @@ class FilmRenderer:
             timings.update(load_timings)
 
         # --- 阶段 1: 数据准备 (上下文) ---
+        data = dict(data)
+        data["_output_photo"] = timings.get("output_photo", img.size) if not output_dir and target_long_edge <= 1200 else img.size
+        data["_shadow"] = 0 if theme in ("dark", "frosted", "slate_teal") else 80
         data["use_lens_branding"] = use_lens_branding
         ctx = self._prepare_context(img_path, data, theme, rainbow_index)
 
@@ -92,6 +95,8 @@ class FilmRenderer:
         canvas, layout_results = self._draw_base_layer(img, ctx, v_offset, h_offset, rainbow_index, r_range)
 
         # --- 阶段 3: 排版与文字渲染 ---
+        timings["geometry"] = layout_results["geometry"]
+        ctx["shadow"] = layout_results["geometry"]["shadow"]
         if not is_pure:
             if is_sample:
                 ctx["main_text"] = "SAMPLE SAMPLE"
@@ -197,7 +202,7 @@ class FilmRenderer:
         if theme in ['dark', 'frosted', 'slate_teal']: 
             final_output = canvas.convert('RGBA')
         else: 
-            final_output = ShadowEngine.apply_pro_shadow(canvas, radius=20)
+            final_output = ShadowEngine.apply_pro_shadow(canvas, radius=ctx["shadow"] / 4, shadow_margin=ctx["shadow"])
             
         if target_long_edge <= 1200 and not output_dir:
             if final_output.mode == 'RGBA':

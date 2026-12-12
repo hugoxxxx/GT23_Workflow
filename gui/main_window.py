@@ -70,18 +70,23 @@ class MainWindow:
         
         # EN: Configure tab style / CN: 配置标签样式
         style = ttk.Style()
-        style.configure("TNotebook.Tab", padding=[10, 5])
+        from tkinter import font
+        size = max(14, min(19, round(root.winfo_fpixels("1i") / 9)))
+        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
+            font.nametofont(name).configure(size=-size)
+        style.configure("TButton", padding=(10, 6))
+        style.configure("TNotebook.Tab", padding=[18, 7])
         style.map("TNotebook.Tab",
-                 background=[("selected", "#2780e3")],
-                 foreground=[("selected", "white")])
+                 background=[("selected", "#CE9456")],
+                 foreground=[("selected", "#17191B")])
         
         # EN: Create notebook (tabbed interface) / CN: 创建标签页界面
         self.notebook = ttk.Notebook(root)
-        self.notebook.pack(fill=BOTH, expand=YES, padx=10, pady=10)
+        self.notebook.pack(fill=BOTH, expand=YES, padx=8, pady=6)
         
         # EN: Add tool panels / CN: 添加工具面板
-        self.border_frame = ttk.Frame(self.notebook, padding=10)
-        self.contact_frame = ttk.Frame(self.notebook, padding=10)
+        self.border_frame = ttk.Frame(self.notebook, padding=5)
+        self.contact_frame = ttk.Frame(self.notebook, padding=5)
         
         # EN: Add tabs with language-specific text / CN: 添加带语言的标签页
         border_text = "边框工具" if self.lang == "zh" else "Border Tool"

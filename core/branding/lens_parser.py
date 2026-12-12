@@ -25,7 +25,7 @@ class LensParser:
         show_iso = data.get('show_iso', 1)
         show_focal = data.get('show_focal', 1)
 
-        if not show_lens:
+        if not show_lens or lens.lower() == "unknown lens":
             lens = ""
 
         # EN: Basic info parts / CN: 基础信息部分
@@ -164,9 +164,13 @@ class LensParser:
         model = str(data.get('Model') or "").strip().upper() if show_model else ""
         
         # EN: De-duplicate Make from Model / CN: 从型号中去重品牌名
+        make = "" if make == "UNKNOWN" else make
+        model = "" if model == "UNKNOWN" else model
         dedup_model = model
         if make and model and model.startswith(make):
-            dedup_model = model[len(make):].lstrip(" -_/") or model
+            make = "" if make == "UNKNOWN" else make
+        model = "" if model == "UNKNOWN" else model
+        dedup_model = model[len(make):].lstrip(" -_/") or model
             
         main_text = f"{make} {dedup_model}".strip() if make and dedup_model else (dedup_model or make)
         if "HASSELBLAD" in make: 

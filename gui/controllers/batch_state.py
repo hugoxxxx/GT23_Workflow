@@ -75,6 +75,13 @@ class BatchState:
         with self._lock:
             self._batch_width_cache[p_norm] = ratio
             
+    def reset(self, paths):
+        with self._lock:
+            self._current_paths = [os.path.normcase(os.path.normpath(p)) for p in paths]
+            self._batch_width_cache.clear()
+            self._image_configs.clear()
+            self._preview_job_id += 1
+
     def get_width(self, path):
         p_norm = os.path.normcase(os.path.normpath(path))
         with self._lock:

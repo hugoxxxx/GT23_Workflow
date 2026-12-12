@@ -26,37 +26,34 @@ class LayoutCalculator:
             margin_px = int(5.5 * px_per_mm)
             base_t = base_b = margin_px
             base_l = base_r = int(2.0 * px_per_mm)
+
+        # 以导出像素为基准。先把阴影计入比例，再缩放到当前预览尺寸。
+        out_w, out_h = data.get("_output_photo", (w, h))
+        scale = img_long_edge / max(out_w, out_h)
+        border = data.get("_shadow", 0)
+        if data.get("sprocket_enabled"):
+            margins = [round(px / scale) for px in (base_l, base_r, base_t, base_b)]
         else:
-            base_l = int(img_long_edge * left_ratio)
-            base_r = int(img_long_edge * right_ratio)
-            base_t = int(img_long_edge * top_ratio)
-            base_b = int(img_long_edge * bottom_ratio)
-            
-        # 2. Aspect Ratio Adaptation
-        target_ratio_str = str(data.get('target_ratio') or 'Original')
-        is_free = "Original" in target_ratio_str or "原图" in target_ratio_str
-        
-        new_w, new_h = w + base_l + base_r, h + base_t + base_b
-        
-        if not is_free:
-            match = re.search(r'(\d+):(\d+)', target_ratio_str)
-            if match:
-                tr = int(match.group(1)) / int(match.group(2))
-                if (new_w / new_h) < tr: new_w = int(new_h * tr)
-                elif (new_w / new_h) > tr: new_h = int(new_w / tr)
-        
-        # 3. Distribute Extra Space by Offsets
-        extra_w = new_w - (w + base_l + base_r)
-        extra_h = new_h - (h + base_t + base_b)
-        
-        l_extra, r_extra, t_extra, b_extra = LayoutCalculator.distribute_extra_space(
-            extra_w, extra_h, h_offset, v_offset
-        )
-        
-        side_pad_left = base_l + l_extra
-        side_pad_right = base_r + r_extra
-        top_pad = base_t + t_extra
-        bottom_splice = base_b + b_extra
+            margins = [round(max(out_w, out_h) * value)
+                       for value in (left_ratio, right_ratio, top_ratio, bottom_ratio)]
+        left, right, top, bottom = margins
+        base_w, base_h = out_w + left + right + border, out_h + top + bottom + border
+        final_w, final_h = LayoutCalculator.fit_ratio(base_w, base_h, data.get("target_ratio"))
+        if final_w * final_h > 85_000_000:
+            raise ValueError("画布过大，请减小边距或更换比例")
+        shadow = 2 * round(border * scale / 2)
+        new_w = round(final_w * scale) - shadow
+        new_h = round(final_h * scale) - shadow
+        extra_w, extra_h = round((final_w - base_w) * scale), round((final_h - base_h) * scale)
+        l_extra, _, t_extra, _ = LayoutCalculator.distribute_extra_space(extra_w, extra_h, h_offset, v_offset)
+        side_pad_left = min(new_w - w, round(left * scale) + l_extra)
+        side_pad_right = new_w - w - side_pad_left
+        top_pad = min(new_h - h, round(top * scale) + t_extra)
+        bottom_splice = new_h - h - top_pad
+        geometry = dict(output=(final_w, final_h), shadow=shadow,
+                        origin=(round(left * scale) + shadow // 2, round(top * scale) + shadow // 2),
+                        travel=(extra_w, extra_h), photo=(w, h),
+                        position=(side_pad_left + shadow // 2, top_pad + shadow // 2))
 
         # 4. Typography
         main_text, sub_text = data.get('main_text', ''), data.get('sub_text', '')
@@ -74,11 +71,12 @@ class LayoutCalculator:
         base_sub_font_size = int(float(ui_font_sub_px) * ref_factor) if ui_font_sub_px else int(img_long_edge * layout.get('font_sub_scale', 0.025))
 
         return {
+            "geometry": geometry,
             "w": w, "h": h, "new_w": new_w, "new_h": new_h,
             "side_pad_left": side_pad_left, "side_pad_right": side_pad_right,
             "top_pad": top_pad, "bottom_splice": bottom_splice,
             "inner_bottom_margin": 0, "ref_factor": ref_factor,
-            "base_main_font_size": base_main_font_size, "base_sub_font_size": base_sub_font_size,
+            "base_main_font_size": max(1, base_main_font_size), "base_sub_font_size": max(1, base_sub_font_size),
             "base_spacing": int(base_main_font_size * 1.25),
             "font_v_offset_px": int(float(data.get('font_v_offset', 0)) * ref_factor),
             "resolved_main": resolved_main, "resolved_sub": resolved_sub
@@ -90,40 +88,20 @@ class LayoutCalculator:
         EN: Core mathematical model for distributing EXTRA space added by ratio adaptation.
         CN: 核心数学模型：分配因比例适配而产生的“额外留白”。
         """
-        # Horizontal
-        h_ratio = 0.5 + (h_offset / 200.0)
-        l = int(extra_w * h_ratio)
-        r = extra_w - l
-        
-        # Vertical
-        v = v_offset / 100.0
-        dist_v = (0.3 * (1 + v)) if v < 0 else (0.3 + 0.7 * v)
-        t = int(extra_h * dist_v)
-        b = extra_h - t
-        return l, r, t, b
+        def portion(total, offset):
+            return round(total * (100 + max(-100, min(100, offset))) / 200)
+
+        l = portion(extra_w, h_offset)
+        t = portion(extra_h, v_offset)
+        return l, extra_w - l, t, extra_h - t
 
     @staticmethod
-    def preview_ui_paddings(w, h, target_ratio_str, base_paddings, h_offset, v_offset):
-        """
-        EN: Specialized method for UI to predict slider values based on base paddings + offsets.
-        CN: 专门供 UI 预测滑块数值的方法（基于基础边距 + 偏移分配）。
-        """
-        base_l, base_r, base_t, base_b = base_paddings['l'], base_paddings['r'], base_paddings['t'], base_paddings['b']
-        new_w, new_h = w + base_l + base_r, h + base_t + base_b
-        
-        is_free = "Original" in target_ratio_str or "原图" in target_ratio_str
-        if not is_free:
-            match = re.search(r'(\d+):(\d+)', target_ratio_str)
-            if match:
-                tr = int(match.group(1)) / int(match.group(2))
-                if (new_w / new_h) < tr: new_w = int(new_h * tr)
-                else: new_h = int(new_w / tr)
-        
-        # Re-distribute ONLY the extra space
-        extra_w, extra_h = new_w - (w + base_l + base_r), new_h - (h + base_t + base_b)
-        l_ex, r_ex, t_ex, b_ex = LayoutCalculator.distribute_extra_space(extra_w, extra_h, h_offset, v_offset)
-        
-        return {
-            "left": base_l + l_ex, "right": base_r + r_ex,
-            "top": base_t + t_ex, "bottom": base_b + b_ex
-        }
+    def fit_ratio(width, height, target):
+        match = re.search(r"(\d+):(\d+)", str(target))
+        if not match:
+            return width, height
+        x, y = map(int, match.groups())
+        if not (1 <= x <= 100 and 1 <= y <= 100):
+            raise ValueError("无效画幅比例")
+        unit = max((width + x - 1) // x, (height + y - 1) // y)
+        return x * unit, y * unit

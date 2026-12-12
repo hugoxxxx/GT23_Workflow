@@ -24,13 +24,14 @@ class ThumbnailStrip(ttk.Frame):
         self.on_delete = on_delete
         self.on_add = on_add
         self.on_order_changed = on_order_changed
+        self.revision = 0
         self.thumbs = {} # path -> photoimage
         self.active_path = None
         self.drag_widget = None # EN: Currently dragging widget / CN: 当前正在拖拽的组件
         self._drag_data = {"x": 0, "y": 0}
         
         # UI Components
-        self.canvas = tk.Canvas(self, height=185, bg=ttk.Style().colors.bg, highlightthickness=0)
+        self.canvas = tk.Canvas(self, height=106, bg=ttk.Style().colors.bg, highlightthickness=0)
         self.canvas.pack(side=TOP, fill=X, expand=YES)
         
         self.scrollbar = ttk.Scrollbar(self, orient=HORIZONTAL, command=self.canvas.xview, bootstyle="round")
@@ -67,13 +68,12 @@ class ThumbnailStrip(ttk.Frame):
 
     def update_images(self, paths):
         """EN: Load and render thumbnails from list of paths / CN: 从路径列表加载并渲染缩略图"""
+        self.revision += 1
         self.thumbs.clear()
         # Clear old
         for widget in self.inner_frame.winfo_children():
             widget.destroy()
         
-        if not paths:
-            return
             
         for idx, path in enumerate(paths):
             self._create_thumb_widget(path, idx)
@@ -86,14 +86,14 @@ class ThumbnailStrip(ttk.Frame):
         frame.pack(side=LEFT)
         
         # EN: Square placeholder for + / CN: 用于 + 的方型占位符
-        btn = ttk.Label(frame, text="+", font=("Segoe UI", 28, "bold"), 
-                       width=5, anchor=CENTER, cursor="hand2", 
-                       bootstyle="secondary", padding=40)
+        btn = ttk.Label(frame, text="+", font=("Segoe UI", 16, "bold"),
+                       width=3, anchor=CENTER, cursor="hand2",
+                       foreground="#E4AB63", padding=4)
         btn.pack()
         btn.bind("<Button-1>", lambda e: self.on_add() if self.on_add else None)
         
         ttk.Label(frame, text="Add" if self.lang == "en" else "添加", 
-                 font=("Segoe UI", 8), foreground="gray").pack()
+                 font=("Segoe UI", 8), foreground="#BEC5CE").pack()
 
     def _create_thumb_widget(self, path, index):
         from PIL import ImageOps, ImageDraw
@@ -108,20 +108,25 @@ class ThumbnailStrip(ttk.Frame):
         
         lbl = ttk.Label(frame, text="...", cursor="hand2")
         lbl.pack()
+        lbl.bind("<MouseWheel>", self._on_mousewheel)
         
         # EN: Small Delete button at top-right (Hidden by default, hover to show)
         # CN: 右上角的小删除按钮 (默认隐藏，悬停显示)
-        del_btn = ttk.Label(frame, text="×", cursor="hand2", font=("Segoe UI", 12), foreground="gray")
+        del_btn = ttk.Label(frame, text="×", cursor="hand2", font=("Segoe UI", 12), foreground="#BEC5CE")
         # del_btn.place() is called in hover events
         del_btn.bind("<Button-1>", lambda e: self.on_delete(path_norm) if self.on_delete else None)
 
         # EN: Async thumbnail generation / CN: 异步生成缩略图
+        revision = self.revision
         def generate():
+            if revision != self.revision:
+                return
             try:
                 from PIL import ImageTk
                 with Image.open(path_norm) as img:
                     # EN: Force 1:1 Square Crop (Increased size) / CN: 强制 1:1 方型裁切 (增加尺寸)
-                    img = ImageOps.fit(img, (120, 120), Image.Resampling.LANCZOS)
+                    img.draft("RGB", (180, 180))
+                    img = ImageOps.fit(ImageOps.exif_transpose(img), (66, 66), Image.Resampling.LANCZOS)
                     
                     # EN: Create rounded corners with PIL / CN: 使用 PIL 制作 8px 圆角
                     mask = Image.new('L', img.size, 0)
@@ -146,9 +151,9 @@ class ThumbnailStrip(ttk.Frame):
                         except Exception:
                             pass
                     self.ui.post(safe_update)
-            except Exception:
-                pass
-                
+            except (OSError, ValueError, Image.DecompressionBombError):
+                self.ui.post(lambda: lbl.configure(text="⚠", foreground="#E4AB63") if lbl.winfo_exists() else None)
+
         self.executor.submit(generate)
         
         # EN: Interaction Events / CN: 交互事件
@@ -202,7 +207,7 @@ class ThumbnailStrip(ttk.Frame):
             self.drag_widget.configure(cursor="hand2")
             # EN: Restore original highlight if it was active / CN: 如果之前是激活态，恢复高亮
             if getattr(lbl, '_img_path', None) == self.active_path:
-                frame.configure(bootstyle="primary")
+                frame.configure(bootstyle="warning")
             else:
                 frame.configure(bootstyle="default")
             
@@ -230,7 +235,7 @@ class ThumbnailStrip(ttk.Frame):
         # Filename label (shortened)
         fname = os.path.basename(path)
         if len(fname) > 12: fname = fname[:10] + ".."
-        ttk.Label(container, text=fname, font=("Segoe UI", 8), foreground="gray").pack()
+        ttk.Label(container, text=fname, font=("Segoe UI", 8), foreground="#BEC5CE").pack()
 
     def set_active(self, path):
         path_norm = os.path.normcase(os.path.normpath(path))
@@ -245,7 +250,7 @@ class ThumbnailStrip(ttk.Frame):
             if lbl_widgets:
                 lbl = lbl_widgets[0]
                 if getattr(lbl, '_img_path', None) == path_norm:
-                    frame.configure(bootstyle="primary") # Indicates 3px border in some themes
+                    frame.configure(bootstyle="warning") # Indicates 3px border in some themes
                 else:
                     frame.configure(bootstyle="default")
 

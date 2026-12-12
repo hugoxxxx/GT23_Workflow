@@ -1,5 +1,4 @@
 import hashlib
-import numpy as np
 from PIL import Image
 from .base import BaseTheme
 
@@ -42,12 +41,13 @@ class GradientTheme(BaseTheme):
         c1 = palette[c_idx % len(palette)]
         c2 = palette[(c_idx + 1) % len(palette)]
         
-        return self._generate_linear_gradient(w, h, c1, c2)
+        return gradient(w, h, c1, c2)
 
-    def _generate_linear_gradient(self, w, h, c1, c2):
-        base = np.linspace(0, 1, w)
-        line = np.outer(np.ones(h), base)
-        res = np.zeros((h, w, 3), dtype=np.uint8)
-        for i in range(3):
-            res[:, :, i] = c1[i] + (c2[i] - c1[i]) * line
-        return Image.fromarray(res)
+
+def gradient(w, h, start, end, vertical=False, gamma=1.0):
+    """只计算单行或单列，避免为大画布分配浮点矩阵。"""
+    length = h if vertical else w
+    strip = Image.new("RGB", (1, h) if vertical else (w, 1))
+    steps = ((i / max(1, length - 1)) ** gamma for i in range(length))
+    strip.putdata([tuple(int(a + (b - a) * t) for a, b in zip(start, end)) for t in steps])
+    return strip.resize((w, h), Image.Resampling.NEAREST)

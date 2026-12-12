@@ -1,6 +1,7 @@
 # gui/panels/border_panel.py
 import os
 from gui.components.dispatch import Dispatcher
+from gui.components.composition import Composition
 import sys
 import platform
 import subprocess
@@ -13,7 +14,6 @@ from PIL import Image, ImageTk
 
 from gui.components import ThumbnailStrip, ExifGroup, SettingsGroup, AestheticGroup
 from gui.controllers.border_controller import BorderController
-from core.layout.calculator import LayoutCalculator
 from tkinter import simpledialog
 import concurrent.futures
 
@@ -32,7 +32,6 @@ class BorderPanel:
         self.parent = parent
         self.ui = Dispatcher(parent)
         self.current_image_path = None
-        self.preview_thread = None
         self.preview_after_id = None # EN: Debounce timer ID / CN: 防抖计时器 ID
         self.film_list = []
         self.lang = lang
@@ -70,8 +69,6 @@ class BorderPanel:
         
         self.v_offset_var = tk.IntVar(value=0)
         self.h_offset_var = tk.IntVar(value=0)
-        self._prev_v_offset = 0
-        self._prev_h_offset = 0
         
         self.target_ratio_var = tk.StringVar(value="Original")
         self.theme_var = tk.StringVar(value="light")
@@ -99,18 +96,6 @@ class BorderPanel:
         self.show_lens_var = tk.IntVar(value=1)
         
         self._is_syncing_lr = False
-        self._param_shadow = {
-            "left": str(defaults["left_px"]), 
-            "right": str(defaults["right_px"]), 
-            "top": str(defaults["top_px"]), 
-            "bottom": str(defaults["bottom_px"])
-        }
-        # EN: Baseline defaults for "Original" mode (Never modified)
-        # CN: “原图”模式的基准默认值（初始化后不再修改）
-        self._baseline_params = dict(self._param_shadow)
-        # --------------------------------------
-        
-        self.layout_config = self.controller.load_layout_config()
         self.setup_ui()
         self.load_film_library()
         self.load_font_library()
@@ -134,11 +119,11 @@ class BorderPanel:
         """
         # EN: Create Two-Column Layout Container using PanedWindow / CN: 使用可拖动的 PanedWindow 创建双栏布局容器
         self.main_container = ttk.Panedwindow(self.parent, orient=tk.HORIZONTAL)
-        self.main_container.pack(fill=BOTH, expand=YES, padx=10, pady=10)
+        self.main_container.pack(fill=BOTH, expand=YES, padx=4, pady=4)
         
         # EN: Left panel for scrollable settings and pinned bottom button / CN: 固定宽度的左侧容器
-        self.left_panel = ttk.Frame(self.main_container, width=750)
-        self.left_panel.pack_propagate(False) # Force width to 750px
+        self.left_panel = ttk.Frame(self.main_container, width=max(390, min(510, round(self.parent.winfo_fpixels("1i") * 3.8))))
+        self.left_panel.pack_propagate(False)
         self.main_container.add(self.left_panel, weight=0)
         
         # Bottom actions in left side
@@ -147,6 +132,15 @@ class BorderPanel:
         
         # Scrolled settings area inside the remaining left space
         from ttkbootstrap.widgets.scrolled import ScrolledFrame
+        self.nav = ttk.Frame(self.left_panel)
+        self.nav.pack(fill=X, pady=(0, 8))
+        self.section = tk.IntVar(value=0)
+        self.tabs = []
+        for i in range(3):
+            tab = ttk.Radiobutton(self.nav, variable=self.section, value=i,
+                command=self._show_section, bootstyle="warning-toolbutton")
+            tab.pack(side=LEFT, fill=X, expand=True, padx=1)
+            self.tabs.append(tab)
         self.left_scrolled = ScrolledFrame(self.left_panel, autohide=True)
         self.left_scrolled.pack(side=TOP, fill=BOTH, expand=YES)
         self.left_frame = self.left_scrolled # Directly use ScrolledFrame as parent
@@ -185,10 +179,10 @@ class BorderPanel:
         # self.input_folder_var initialized at top
         ttk.Entry(input_row, textvariable=self.input_folder_var, state="readonly").pack(side=LEFT, fill=X, expand=YES, padx=(0, 5))
         refresh_text = "刷新" if self.lang == "zh" else "Refresh"
-        self.refresh_button = ttk.Button(input_row, text=refresh_text, command=self.refresh_input_folder, bootstyle="outline-primary", width=8)
+        self.refresh_button = ttk.Button(input_row, text=refresh_text, command=self.refresh_input_folder, bootstyle="light-outline", width=8)
         self.refresh_button.pack(side=RIGHT, padx=(2, 5))
         browse_text = "浏览" if self.lang == "zh" else "Browse"
-        self.browse_button = ttk.Button(input_row, text=browse_text, command=self.select_input_folder, bootstyle="outline-primary")
+        self.browse_button = ttk.Button(input_row, text=browse_text, command=self.select_input_folder, bootstyle="light-outline")
         self.browse_button.pack(side=RIGHT)
         
         no_folder_text = "未选择文件夹" if self.lang == "zh" else "No folder selected"
@@ -204,7 +198,7 @@ class BorderPanel:
         out_row.pack(fill=X)
         
         ttk.Entry(out_row, textvariable=self.output_folder_var, state="readonly").pack(side=LEFT, fill=X, expand=YES, padx=(0, 5))
-        self.out_browse_btn = ttk.Button(out_row, text=browse_text, command=self.select_output_folder, bootstyle="outline-primary")
+        self.out_browse_btn = ttk.Button(out_row, text=browse_text, command=self.select_output_folder, bootstyle="light-outline")
         self.out_browse_btn.pack(side=RIGHT)
 
         # EN: Initialize default output / CN: 初始化默认输出路径
@@ -241,6 +235,7 @@ class BorderPanel:
         self.film_combo = ttk.Combobox(film_row, state="disabled")
         self.film_combo.pack(side=LEFT, fill=X, expand=YES)
         self.film_combo.bind("<<ComboboxSelected>>", lambda e: self.on_params_changed())
+        self.film_combo.bind("<FocusOut>", lambda e: self.on_params_changed())
         self.film_combo.bind("<Return>", lambda e: self.on_params_changed())
 
         # EN: Composition & Style / CN: 构图与风格
@@ -303,10 +298,10 @@ class BorderPanel:
         self.exif_group.pack(fill=X, pady=(0, 10))
 
         # EN: Process button / CN: 处理按钮 (Pinned to left frame bottom)
-        process_text = "开始处理" if self.lang == "zh" else "Start Processing"
+        process_text = "导出全部" if self.lang == "zh" else "Export all"
         self.process_button = ttk.Button(self.bottom_left_frame, text=process_text, 
-                                         command=self.on_process_click, bootstyle="success", width=20)
-        self.process_button.pack(pady=(5, 5))
+                                         command=self.on_process_click, bootstyle="warning", width=20)
+        self.process_button.pack(fill=X, pady=(4, 2))
         self.stop_requested = False 
         
         self.progress = ttk.Progressbar(self.bottom_left_frame, mode="determinate", bootstyle="success-striped")
@@ -314,16 +309,16 @@ class BorderPanel:
         self.progress.pack_forget()  # Hide initially
 
         # EN: Preview area / CN: 预览区域 (Now in right_frame)
-        preview_text = "预览（显示文件夹第一张图片）" if self.lang == "zh" else "Preview (First Image in Folder)"
+        preview_text = "预览   /   拖动照片调整位置，双击归零" if self.lang == "zh" else "Preview   /   Drag to position · Double-click to reset"
         self.preview_frame = ttk.Labelframe(self.right_frame, text=preview_text, padding=10)
-        self.preview_frame.pack(fill=BOTH, expand=YES, pady=(0, 10))
+
         
         # EN: Pixel info label / CN: 像素规格标签
-        self.preview_info_label = ttk.Label(self.preview_frame, text="", bootstyle="secondary")
+        self.preview_info_label = ttk.Label(self.preview_frame, text="", foreground="#C5CDD5")
         self.preview_info_label.pack(anchor=NW, padx=2, pady=(0, 5))
         
         bg_color = ttk.Style().lookup("TFrame", "background")
-        self.preview_canvas = tk.Canvas(self.preview_frame, bg=bg_color, highlightthickness=0)
+        self.preview_canvas = tk.Canvas(self.preview_frame, bg="#191C20", width=1, height=1, highlightthickness=0)
         self.preview_canvas.pack(fill=BOTH, expand=YES)
         self.preview_canvas.bind("<Configure>", self.on_preview_resize)
 
@@ -333,14 +328,14 @@ class BorderPanel:
                                          on_delete=self.on_thumbnail_delete,
                                          on_add=self.on_thumbnail_add,
                                          on_order_changed=self.notify_order_changed)
-        self.thumb_strip.pack(fill=X, pady=(0, 10))
+        self.thumb_strip.pack(side=BOTTOM, fill=X, pady=(6, 0))
 
         # EN: Rotation controls (Minimalist Icons, No Background) / CN: 旋转控制 (极简图标，无背景)
-        self.rotation_frame = ttk.Frame(self.preview_frame)
+        self.rotation_frame = ttk.Frame(self.right_frame)
         self.rotation_frame.pack(side=BOTTOM, pady=(2, 0))
         
         icon_font = ("Segoe UI", 14, "bold") if platform.system() == "Windows" else ("Helvetica", 14, "bold")
-        primary_color = ttk.Style().colors.primary
+        primary_color = "#E4AB63"
         
         self.rotate_left_btn = ttk.Label(self.rotation_frame, text="↺", font=icon_font, foreground=primary_color, cursor="hand2")
         self.rotate_left_btn.pack(side=LEFT, padx=15)
@@ -359,9 +354,17 @@ class BorderPanel:
         # EN: Log output / CN: 日志输出 (Now in right_frame)
         log_label_text = "处理日志" if self.lang == "zh" else "Processing Log"
         self.log_frame = ttk.Labelframe(self.right_frame, text=log_label_text, padding=5)
-        self.log_frame.pack(fill=BOTH, expand=YES)
-        
-        self.log_text = scrolledtext.ScrolledText(self.log_frame, height=8, wrap=tk.WORD, state="disabled")
+        self.log_button = ttk.Button(self.rotation_frame, command=self._toggle_log, bootstyle="light-outline")
+        self.log_button.pack(side=RIGHT, padx=6)
+        self.center_button = ttk.Button(self.rotation_frame, command=lambda: self.composer.move(0, 0),
+                                        bootstyle="light-outline")
+        self.center_button.pack(side=LEFT, padx=6)
+        self.preview_frame.pack(fill=BOTH, expand=YES)
+        self.composer = Composition(self.left_frame, self)
+        self.apply_all = ttk.Button(self.left_frame, command=self._sync_style, bootstyle="warning-outline")
+        self._show_section()
+
+        self.log_text = scrolledtext.ScrolledText(self.log_frame, height=3, wrap=tk.WORD, state="disabled")
         self.log_text.pack(fill=BOTH, expand=YES)
         
         # EN: Auto-detect / CN: 自动检测
@@ -370,6 +373,43 @@ class BorderPanel:
         # EN: Force initial mode sync / CN: 强制初始模式同步
         self.on_mode_changed()
     
+    def _show_section(self):
+        sections = ((self.composer, self.aesthetic_group, self.apply_all, self.settings_group),
+                    (self.mode_frame, self.film_selection_frame, self.exif_group),
+                    (self.folder_frame, self.out_frame))
+        for section in sections:
+            for widget in section:
+                widget.pack_forget()
+        self.overflow_warning_label.pack_forget()
+        for widget in sections[self.section.get()]:
+            widget.pack(fill=X, padx=(0, 10), pady=(0, 10))
+        self.overflow_warning_label.pack(fill=X)
+        self.left_scrolled.yview_moveto(0)
+
+    def _toggle_log(self):
+        if self.log_frame.winfo_manager():
+            self.log_frame.pack_forget()
+        else:
+            self.log_frame.pack(side=BOTTOM, fill=X, before=self.preview_frame)
+
+    def _sync_style(self):
+        cfg = self._get_config_from_ui()
+        for key in ("rotation", "exif", "exif_global"):
+            cfg.pop(key, None)
+        for path in self.controller.state.get_paths():
+            merged = {**self.controller.get_image_config(path), **cfg}
+            merged.pop("_auto_layout", None)
+            self.controller.update_image_config(path, merged)
+        self.log("已应用到全部照片" if self.lang == "zh" else "Applied to all photos")
+        self.apply_all.configure(text="✓ 已应用" if self.lang == "zh" else "✓ Applied")
+        self.parent.after(1400, self._label_sync)
+        if self.current_image_path:
+            self.on_params_changed()
+
+    def _label_sync(self):
+        self.apply_all.configure(text="应用样式到全部 · 保留各图旋转与 EXIF" if self.lang == "zh"
+                                 else "Apply style to all · Keep rotation and EXIF")
+
     def redraw_preview(self):
         """EN: Redraw the preview canvas / CN: 重绘预览画布"""
         if getattr(self, 'preview_canvas', None) is None: return
@@ -383,14 +423,14 @@ class BorderPanel:
             img = self._current_preview_pil.copy()
             img.thumbnail((w, h), Image.Resampling.LANCZOS)
             self._preview_img_ref = ImageTk.PhotoImage(img)
-            self.preview_canvas.create_image(w//2, h//2, image=self._preview_img_ref, anchor="center")
+            self.preview_canvas.create_image(w//2, h//2, image=self._preview_img_ref, anchor="center", tags="photo")
         else:
-            txt = "暂无预览" if self.lang == "zh" else "No preview"
+            txt = "点击下方 ＋ 添加照片" if self.lang == "zh" else "Use + below to add photos"
             if getattr(self, '_is_loading_preview', False):
                 txt = "正在生成预览..." if self.lang == "zh" else "Rendering preview..."
             elif getattr(self, '_preview_error_msg', None):
                 txt = self._preview_error_msg
-            self.preview_canvas.create_text(w//2, h//2, text=txt, fill="gray", anchor="center")
+            self.preview_canvas.create_text(w//2, h//2, text=txt, width=w-24, fill="#BAC1CA", anchor="center")
 
     def on_preview_resize(self, event):
         """EN: Handle preview area resize / CN: 处理预览区域缩放"""
@@ -398,6 +438,8 @@ class BorderPanel:
         if getattr(self, '_last_canvas_size', None) == (w, h):
             return
         self._last_canvas_size = (w, h)
+        if hasattr(self, "composer") and self.composer.drag:
+            self.composer.end_slide(None)
         self.redraw_preview()
     
     def update_language(self, lang):
@@ -410,15 +452,15 @@ class BorderPanel:
                 "mode_frame": "工作模式", "film_radio": "胶片项目", "digital_radio": "数码项目", "pure_radio": "纯净模式",
                 "folder_frame": "输入文件夹", "refresh_button": "刷新", "browse_button": "浏览", "film_selection_frame": "胶片选择",
                 "auto_detect_check": "自动识别胶片（从EXIF）", "manual_label": "手动选择:",
-                "process_button": "开始处理" if not is_running else "停止处理 (Stop)",
-                "log_frame": "处理日志", "preview_frame": "预览（显示文件夹第一张图片）"
+                "process_button": "导出全部" if not is_running else "停止处理 (Stop)",
+                "log_frame": "处理日志", "preview_frame": "预览   /   拖动照片调整位置，双击归零"
             },
             "en": {
                 "mode_frame": "Working Mode", "film_radio": "Film Project", "digital_radio": "Digital Project", "pure_radio": "Pure Mode",
                 "folder_frame": "Input Folder", "refresh_button": "Refresh", "browse_button": "Browse", "film_selection_frame": "Film Selection",
                 "auto_detect_check": "Auto Detect from EXIF", "manual_label": "Manual Select:",
-                "process_button": "Start Processing" if not is_running else "Stop Processing (Cancel)",
-                "log_frame": "Processing Log", "preview_frame": "Preview (First Image in Folder)"
+                "process_button": "Export all" if not is_running else "Stop Processing (Cancel)",
+                "log_frame": "Processing Log", "preview_frame": "Preview   /   Drag to position · Double-click to reset"
             }
         }[lang]
         
@@ -427,6 +469,8 @@ class BorderPanel:
         self.digital_radio.config(text=texts["digital_radio"])
         self.pure_radio.config(text=texts["pure_radio"])
         self.folder_frame.config(text=texts["folder_frame"])
+        self.out_frame.config(text="输出文件夹" if lang == "zh" else "Output folder")
+        self.out_browse_btn.config(text=texts["browse_button"])
         self.refresh_button.config(text=texts["refresh_button"])
         self.browse_button.config(text=texts["browse_button"])
         self.film_selection_frame.config(text=texts["film_selection_frame"])
@@ -436,10 +480,19 @@ class BorderPanel:
         self.log_frame.config(text=texts["log_frame"])
         self.preview_frame.config(text=texts["preview_frame"])
         
+        self._loading_state = True
+        self.controller.lang = lang
+        for tab, name in zip(self.tabs, ("构图", "信息", "文件") if lang == "zh" else ("Frame", "Info", "Files")):
+            tab.configure(text=name)
+        self.center_button.configure(text="位置归零" if lang == "zh" else "Center")
+        self.log_button.configure(text="日志" if lang == "zh" else "Log")
+        self._label_sync()
         self.settings_group.update_language(lang)
         self.aesthetic_group.update_language(lang)
         self.exif_group.update_language(lang)
         self.thumb_strip.update_language(lang)
+        self.composer.update_language()
+        self._loading_state = False
         self.redraw_preview()
         self.update_film_combo_values()
         
@@ -457,14 +510,14 @@ class BorderPanel:
         film_names = [placeholder] + [name for name, _ in self.film_list]
         current = self.film_combo.current()
         self.film_combo['values'] = film_names
-        self.film_combo.current(current if current >= 0 else 0)
+        if current >= 0 or not self.film_combo.get():
+            self.film_combo.current(max(0, current))
     
     def load_film_library(self):
         """EN: Load film library via controller / CN: 通过控制器加载胶片库"""
         self.film_list = self.controller.load_film_library()
         self.update_film_combo_values()
         self.log(self.controller.get_asset_status_msg(len(self.film_list)))
-        self.parent.update_idletasks()
 
     def load_font_library(self):
         """EN: Load font library via controller / CN: 通过控制器加载字体库"""
@@ -499,7 +552,6 @@ class BorderPanel:
             messagebox.showerror("GT23", str(exc))
             return
         self._clear_selection()
-        self.controller.clear_all_configs()
         self._prepare_images(self.controller.state.get_paths())
         self.refresh_thumb_strip()
         self.update_file_count()
@@ -513,15 +565,15 @@ class BorderPanel:
         self._current_preview_pil = None
         self._is_loading_preview = False
         self._preview_error_msg = None
+        self.composer.set_geometry(None)
         self.preview_info_label.config(text="")
         self.redraw_preview()
 
     def _prepare_images(self, paths):
         for path in paths:
             if not self.controller.get_image_config(path):
-                cfg = dict(self.initial_cfg)
-                cfg.update(self.controller.get_layout_from_aspect(path) or {})
-                self.controller.update_image_config(path, cfg)
+                self.controller.update_image_config(path, dict(self.initial_cfg, _auto_layout=True))
+                self.executor.submit(self.controller.get_layout_from_aspect, path)
 
     def select_input_folder(self):
         folder = filedialog.askdirectory(initialdir=self.input_folder_var.get() or os.path.expanduser("~"))
@@ -565,15 +617,11 @@ class BorderPanel:
         if getattr(self, 'current_image_path', None):
             self._save_current_to_state(self.current_image_path)
         self._current_preview_pil = None
+        self.composer.set_geometry(None)
         self.current_image_path = path
         self.thumb_strip.set_active(path)
         self._load_state_to_ui(path)
-        # EN: Reset shadow state to current image's values to avoid false deltas
-        # CN: 切换预览图时同步更新影子状态，避免产生误报的差异检测
-        self._param_shadow = {
-            "left": self.left_px_var.get(), "right": self.right_px_var.get(),
-            "top": self.top_px_var.get(), "bottom": self.bottom_px_var.get()
-        }
+        self.redraw_preview()
 
     def _get_config_from_ui(self):
         """EN: Retrieve standard Python DTO dictionary from Tkinter widgets / CN: 从 UI 变量中提取标准的纯 Python 字典配置"""
@@ -674,11 +722,16 @@ class BorderPanel:
         self._loading_state = True
         try:
             cfg = self.controller.load_ui_state(path)
+            if cfg and cfg.pop("_auto_layout", False):
+                cfg.update(self.controller.get_layout_from_aspect(path) or {})
+                self.controller.update_image_config(path, cfg)
             if not cfg:
                 self._apply_config_to_ui(self.initial_cfg)
             else:
                 self._apply_config_to_ui(cfg)
-                self.on_auto_detect_changed()
+                self.on_mode_changed()
+                if self.exif_global_var.get():
+                    self._save_current_to_state(path)
         finally:
             self._loading_state = False
             self.update_preview_for_path(path)
@@ -705,7 +758,9 @@ class BorderPanel:
             return
         self._is_loading_preview = False
         self._current_preview_pil = image
-        self._update_preview_info(*image.size)
+        geometry = report["render_breakdown"]["geometry"]
+        self.composer.set_geometry(geometry)
+        self._update_preview_info(*geometry["output"])
         self.redraw_preview()
         self._check_font_overflow(report)
 
@@ -714,6 +769,8 @@ class BorderPanel:
             return
         self._is_loading_preview = False
         self._current_preview_pil = None
+        self.composer.set_geometry(None)
+        self.preview_info_label.configure(text="")
         self._preview_error_msg = error
         self.log(error)
         self.redraw_preview()
@@ -726,8 +783,9 @@ class BorderPanel:
         mode = self.mode_var.get()
         # EN: Always show film selection but disable in digital mode
         # CN: 始终显示胶片选择分组，但在数码模式下禁用
-        self.film_selection_frame.pack(fill=X, pady=(0, 10), after=self.folder_frame)
+
         self._set_frame_enabled(self.film_selection_frame, mode == "film")
+        self.on_auto_detect_changed()
             
         # EN: Disable ISO in film mode / CN: 胶片模式下禁用 ISO 覆盖
         self.exif_group.set_field_state('iso', "normal" if mode == "digital" else "disabled")
@@ -735,7 +793,7 @@ class BorderPanel:
         self.on_params_changed()
     
     def on_auto_detect_changed(self):
-        if self.auto_detect_var.get(): self.film_combo.config(state="disabled")
+        if self.mode_var.get() != "film" or self.auto_detect_var.get(): self.film_combo.config(state="disabled")
         else: self.film_combo.config(state="normal")
 
     def on_sync_similar_click(self):
@@ -766,6 +824,8 @@ class BorderPanel:
     def _on_ratio_changed_aesthetic(self, *args):
         if getattr(self, "_loading_state", False):
             return
+        if hasattr(self, "composer"):
+            self.composer.set_geometry(None)
         self.v_offset_var.set(0)
         self.h_offset_var.set(0)
         self.on_params_changed()
@@ -838,7 +898,7 @@ class BorderPanel:
 
     def _reset_export(self):
         self.progress.pack_forget()
-        self.process_button.config(state="normal", bootstyle="primary",
+        self.process_button.config(state="normal", bootstyle="warning",
             text="导出全部" if self.lang == "zh" else "Export all")
 
     def on_processing_complete(self, result):
@@ -879,7 +939,7 @@ class BorderPanel:
     def _update_preview_info(self, preview_w, preview_h):
         """EN: Update pixel and ratio info / CN: 更新像素与比例信息"""
         specs_text = self.controller.format_preview_specs(preview_w, preview_h, self.lang == "zh")
-        self.preview_info_label.config(text=specs_text)
+        self.preview_info_label.config(text=f"{os.path.basename(self.current_image_path)[:22]}   ·   {specs_text}")
 
     def _get_float_safe(self, var, default=0.0):
         try:
@@ -910,14 +970,18 @@ class BorderPanel:
         name = simpledialog.askstring(title, prompt, parent=self.parent)
         
         if name:
-            self.controller.save_border_preset(name, self._get_config_from_ui())
+            cfg = self._get_config_from_ui()
+            for key in ("rotation", "exif", "exif_global"):
+                cfg.pop(key, None)
+            self.controller.save_border_preset(name, cfg)
             self.refresh_preset_lists()
             self.aesthetic_group.preset_combo.set(name)
 
     def on_apply_border_preset(self, name):
         cfg = self.controller.load_border_preset(name)
         if cfg:
-            self._apply_config_to_ui(cfg)
+            self._apply_config_to_ui({k: v for k, v in cfg.items() if k not in ("rotation", "exif", "exif_global")})
+            self.on_mode_changed()
         self.on_params_changed()
 
     def on_delete_border_preset(self, name):

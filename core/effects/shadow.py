@@ -7,16 +7,15 @@ class ShadowEngine:
     """
     
     @staticmethod
-    def apply_pro_shadow(canvas, radius=20):
+    def apply_pro_shadow(canvas, radius=20, shadow_margin=80):
         """
         EN: Apply multi-layer Gaussian diffuse shadow.
         CN: 应用多层高斯漫反射阴影。
         """
-        shadow_margin = 80
         # EN: Use transparent black (0,0,0,0) to avoid white corners on compression
         full_canvas = Image.new("RGBA", (canvas.width + shadow_margin, canvas.height + shadow_margin), (0, 0, 0, 0))
         shadow_mask = Image.new("RGBA", canvas.size, (0, 0, 0, 140))
-        shadow_pos = (shadow_margin // 2, shadow_margin // 2 + 10)
+        shadow_pos = (shadow_margin // 2, shadow_margin // 2 + shadow_margin // 8)
         full_canvas.paste(shadow_mask, shadow_pos)
         full_canvas = full_canvas.filter(ImageFilter.GaussianBlur(radius=radius))
         

@@ -94,3 +94,81 @@ class WorkflowTests(unittest.TestCase):
         cfg["exif"]["Make"] = "changed"
         self.ctrl.state.get_config(path)["exif"].clear()
         self.assertEqual(self.ctrl.get_image_config(path)["exif"]["Make"], "original")
+
+
+    def test_ratios_and_position(self):
+        from core.layout.calculator import LayoutCalculator
+        for w, h in [(4500, 3000), (3000, 4500), (4500, 4500)]:
+            for ratio in ("1:1", "4:5", "3:2", "4:3", "9:16", "16:9", "5:7", "2:3"):
+                x, y = map(int, ratio.split(":"))
+                data = dict(target_ratio=ratio, _shadow=80)
+                previous = (-1, -1)
+                for offset in (-120, -100, -50, 0, 50, 100, 120):
+                    layout = LayoutCalculator.calculate_layout(w, h, data, {}, offset, offset)
+                    geometry = layout["geometry"]
+                    width, height = geometry["output"]
+                    self.assertEqual(width*y, height*x)
+                    pos = geometry["position"]
+                    for i in range(2):
+                        self.assertGreaterEqual(pos[i], previous[i])
+                        self.assertLessEqual(pos[i], geometry["origin"][i] + geometry["travel"][i])
+                    self.assertEqual(layout["side_pad_left"] + w + layout["side_pad_right"], width-80)
+                    self.assertEqual(layout["top_pad"] + h + layout["bottom_splice"], height-80)
+                    previous = pos
+
+    def test_preview_matches_file(self):
+        path = self.add("ratio.jpg", size=(307,203))
+        cfg = dict(target_ratio="4:5", v_offset=51, theme="light", rotation=90)
+        preview, info = self.ctrl._render(path, cfg, None, [], 0, 1, (0, 1))
+        self.output.mkdir()
+        filename, _ = self.ctrl._render(path, cfg, self.output, [], 0, 1, (0, 1))
+        with Image.open(self.output / filename) as result:
+            self.assertEqual(result.size, info["geometry"]["output"])
+            self.assertEqual(result.width * 5, result.height * 4)
+            self.assertAlmostEqual(preview.width/preview.height, 0.8, places=3)
+
+    def test_all_themes_and_font_offset(self):
+        path = self.add("theme.jpg")
+        cfg = dict(exif={"Model":"SLR", "Lens":"50mm"})
+        for theme in ("dark", "frosted", "slate_teal", "macaron", "sakura", "rainbow", "light"):
+            cfg["theme"] = theme
+            preview, _ = self.ctrl._render(path, cfg, None, [], 0, 1, (0, 1))
+            self.assertGreater(preview.width, 1000)
+        cfg["font_v_offset"] = 120
+        shifted, _ = self.ctrl._render(path, cfg, None, [], 0, 1, (0, 1))
+        self.assertNotEqual(preview.tobytes(), shifted.tobytes())
+
+    def test_sheet_formats(self):
+        self.add("test.jpg")
+        cs = ContactSheetPro()
+        for key in ("6x7_4x5", "645_6x8_43", "135_6x9", "135HF"):
+            result = cs.generate(str(self.src), str(self.output), format=key, emulsion_number="123")
+            self.assertTrue(result["success"], result)
+            self.assertTrue(Path(result["output_path"]).exists())
+
+    def test_repeated_export_and_bad_manual_values(self):
+        self.add("sample.jpg")
+        for value in ("1/0", "-2", "oops"):
+            self.ctrl.run_batch(self.output, {"exif": {"Shutter": value}}, [])
+            self.assertFalse(self.results[-1]["success"])
+            self.assertIn("Shutter", self.results[-1]["errors"][0])
+
+    def test_config_fallback(self):
+        from core.metadata import MetadataHandler
+        broken = self.root / "layouts.json"
+        broken.write_text("{", encoding="utf-8")
+        with self.assertLogs(level="WARNING"):
+            self.assertIn("default", MetadataHandler._read_config(str(broken)))
+
+    def test_aspect_reset_and_group_sync(self):
+        a = self.add("a.jpg")
+        b = self.add("b.jpg")
+        c = self.add("c.jpg", 6)
+        for p in (a,b,c):
+            self.ctrl.read_aspect(p)
+            self.ctrl.update_image_config(p, {"_auto_layout": True, "exif": {"Make": "Keep"}})
+        count = self.ctrl.sync_config_to_similar(a, {"target_ratio": "4:5", "left_px": 20})
+        self.assertEqual(count, 1)
+        self.assertEqual(self.ctrl.get_image_config(b)["exif"]["Make"], "Keep")
+        self.assertNotIn("_auto_layout", self.ctrl.get_image_config(b))
+        self.assertNotIn("left_px", self.ctrl.get_image_config(c))

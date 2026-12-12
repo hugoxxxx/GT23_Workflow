@@ -8,7 +8,7 @@ from ..branding.lens_parser import LensParser
 
 try:
     import cairosvg
-except ImportError:
+except (ImportError, OSError):
     cairosvg = None
 
 class TextRenderer:

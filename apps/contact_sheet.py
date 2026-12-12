@@ -203,14 +203,14 @@ class ContactSheetPro:
                 # EN: 3. Render canvas / CN: 3. 渲染画布
                 if progress_callback:
                     progress_callback(_t("正在渲染索引页...", "Rendering contact sheet..."))
-            
+
                 # EN: Pass emulsion_number to prepare_canvas to avoid input() in GUI mode / CN: 传递乳剂号到prepare_canvas避免GUI模式下的input()
                 canvas, user_emulsion = renderer.prepare_canvas(
-                    cfg.get("canvas_w", 4800), 
+                    cfg.get("canvas_w", 4800),
                     cfg.get("canvas_h", 6000),
                     emulsion_number=emulsion_number
                 )
-            
+
                 # EN: Pass orientation to render for 645 format to avoid input() in GUI mode / CN: 传递方向参数给645画幅渲染器避免GUI模式下的input()
                 canvas = renderer.render(
                     canvas,
@@ -223,7 +223,7 @@ class ContactSheetPro:
                     show_date=show_date,
                     show_exif=show_exif
                 )
-            
+
                 suffix = f"_{len(pages)+1:03}" if len(img_paths) > capacity else ""
                 dest = os.path.join(output_dir, f"ContactSheet_{layout_key}{suffix}.jpg")
                 filename, _ = save_jpeg(canvas, dest)

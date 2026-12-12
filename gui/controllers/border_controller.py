@@ -6,8 +6,6 @@ CN: 边框处理逻辑控制器
 
 import os
 import sys
-import platform
-import subprocess
 import threading
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +15,6 @@ from core.renderer import FilmRenderer
 from core.utils.bootstrapper import bootstrap_logos
 from utils.config_manager import config_manager
 
-from core.layout.calculator import LayoutCalculator
 from gui.controllers.batch_state import BatchState
 
 class BorderController:
@@ -48,8 +45,6 @@ class BorderController:
         self.user_settings_path = os.path.join(config_manager.config_dir, "user_presets.json")
         self.user_presets = self._load_user_presets()
         
-        # System aesthetic presets
-        self.aesthetic_presets = self._load_aesthetic_presets()
 
     def log(self, msg):
         if self.log_callback:
@@ -74,7 +69,7 @@ class BorderController:
         
         # EN: Use stable sort to maintain order / CN: 使用稳定排序保持顺序
         found_files.sort()
-        self.state.set_paths(found_files)
+        self.state.reset(found_files)
         
         return len(found_files)
 
@@ -131,12 +126,17 @@ class BorderController:
             if path == source_norm: continue
             
             target_ratio = self.state.get_width(path)
-            if target_ratio is None: continue
+            if target_ratio is None:
+                try:
+                    target_ratio = self.read_aspect(path)
+                except (OSError, ValueError, Image.DecompressionBombError):
+                    continue
             
             if abs(target_ratio - source_ratio) < 0.05:
                 target_cfg = self.state.get_config(path) or {}
                 if target_cfg.get('rotation', 0) == source_rotation:
                     new_cfg = dict(target_cfg)
+                    new_cfg.pop("_auto_layout", None)
                     new_cfg.update(sync_data)
                     self.state.set_config(path, new_cfg)
                     count += 1
@@ -150,6 +150,8 @@ class BorderController:
 
     def _render(self, path, cfg, output, film_list, index, count, span):
         """预览与导出共用参数解析，界面只传原始设置。"""
+        if cfg.get("_auto_layout"):
+            cfg = {**cfg, **(self.get_layout_from_aspect(path) or {})}
         mode = cfg.get("mode", "film")
         film = None
         if mode == "film" and not cfg.get("auto_detect", True):
@@ -163,7 +165,8 @@ class BorderController:
                   "font_sub_scale": "font_sub_px", "font_spacing_scale": "font_spacing"}
         for key, field in fields.items():
             value = int(values[field])
-            if not 0 <= value <= (4500 if field in ("left_px", "right_px", "top_px", "bottom_px") else 1500):
+            minimum = 1 if field in ("font_scale", "font_sub_px") else 0
+            if not minimum <= value <= (4500 if field in ("left_px", "right_px", "top_px", "bottom_px") else 1500):
                 raise ValueError(f"{field} 超出可用范围")
             data["layout"][key] = value / 4500
         for key in ("font_main_path", "font_sub_path", "font_v_offset", "target_ratio"):
@@ -172,6 +175,16 @@ class BorderController:
         aliases = {"Lens": "LensModel", "Shutter": "ExposureTimeStr", "Aperture": "FNumber"}
         for key, val in cfg.get("exif", {}).items():
             if val not in (None, ""):
+                if key in ("Shutter", "Aperture", "ISO"):
+                    from fractions import Fraction
+                    try:
+                        number = Fraction(str(val))
+                        if number <= 0 or (key == "ISO" and (number > 65535 or number.denominator != 1)):
+                            raise ValueError
+                        if key == "Aperture":
+                            val = str(float(number))
+                    except (ZeroDivisionError, ValueError, OverflowError) as exc:
+                        raise ValueError(f"{key} 数值无效 · {val}") from exc
                 data[aliases.get(key, key)] = val
         theme = self.resolve_theme(cfg.get("theme", "light"))
         prefix = f"{index+1:03}_" if theme in ("macaron", "rainbow", "sakura") else ""
@@ -217,7 +230,11 @@ class BorderController:
                 raise ValueError("没有待导出照片")
             os.makedirs(output_dir, exist_ok=True)
             errors, saved = [], []
-            for i, (path, span) in enumerate(zip(files, self._spans(files, configs))):
+            from itertools import repeat
+            series = any(self.resolve_theme(configs.get(path, {}).get("theme", global_cfg.get("theme")))
+                         in ("rainbow", "sakura", "macaron") for path in files)
+            spans = self._spans(files, configs) if series else repeat((0, 1))
+            for i, (path, span) in enumerate(zip(files, spans)):
                 if self.stop_requested:
                     break
                 try:
@@ -275,7 +292,7 @@ class BorderController:
                 if name == "default": continue
                 r_min, r_max = entry.get("aspect_range", [0, 99])
                 if is_portrait:
-                    r_min, r_max = 1.0/r_max, 1.0/r_min
+                    r_min, r_max = 1.0/r_max, 1.0/r_min if r_min else float("inf")
                 if r_min <= aspect <= r_max:
                     best_cfg = entry.get("portrait" if is_portrait else "landscape", entry.get("all"))
                     break
@@ -287,26 +304,7 @@ class BorderController:
         return None
 
     def load_layout_config(self):
-        """EN: Load layout config from JSON / CN: 从JSON加载布局配置"""
-        try:
-            config_path = self.metadata_handler._resolve_config_path('layouts.json')
-            import json
-            with open(config_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return {}
-
-    def _load_aesthetic_presets(self):
-        """EN: Load aesthetic presets from JSON / CN: 从JSON加载美学预设"""
-        try:
-            config_path = os.path.join(os.getcwd(), 'assets', 'config', 'aesthetic_presets.json')
-            with open(config_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return {}
-            
-    def get_aesthetic_presets(self):
-        return self.aesthetic_presets
+        return self.metadata_handler.layout_db
 
     def load_film_library(self):
         """EN: Load film library from config / CN: 从配置文件加载胶片库"""
@@ -357,14 +355,18 @@ class BorderController:
             try:
                 with open(self.user_settings_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
-                    return data
-            except: pass
+                    if isinstance(data, dict) and all(isinstance(data.get(k, {}), dict) for k in default):
+                        return {**default, **data}
+            except (ValueError, OSError) as exc:
+                self.log(str(exc))
         return default
 
     def _save_user_presets(self):
         try:
-            with open(self.user_settings_path, 'w', encoding='utf-8') as f:
+            temporary = self.user_settings_path + ".tmp"
+            with open(temporary, "w", encoding="utf-8") as f:
                 json.dump(self.user_presets, f, indent=4, ensure_ascii=False)
+            os.replace(temporary, self.user_settings_path)
         except Exception as e:
             self.log(f"CN: [!] 无法保存用户预设: {e}")
 
@@ -406,7 +408,9 @@ class BorderController:
     def request_preview(self, path, film_list, success_callback, error_callback):
         job = self.state.get_next_job_id()
         paths = self.state.get_paths()
-        configs = self.state.get_all_configs()
+        cfg = self.state.get_config(path) or {}
+        is_series = self.resolve_theme(cfg.get("theme")) in ("rainbow", "sakura", "macaron")
+        configs = self.state.get_all_configs() if is_series else {}
         if self.pending_preview:
             self.pending_preview.cancel()
 
@@ -415,9 +419,8 @@ class BorderController:
                 if not self.state.is_job_current(job):
                     return
                 index = paths.index(path)
-                cfg = configs.get(path, {})
                 span = (0, 1)
-                if self.resolve_theme(cfg.get("theme")) in ("rainbow", "sakura", "macaron"):
+                if is_series:
                     span = list(self._spans(paths, configs))[index]
                 image, report = self._render(path, cfg, None, film_list, index, len(paths), span)
                 if self.state.is_job_current(job):
@@ -458,13 +461,13 @@ class BorderController:
             aspect = self.state.get_width(img_path)
             if aspect is None:
                 aspect = self.read_aspect(img_path)
-            is_portrait = aspect < 0.95
+            is_portrait = aspect < 1
             best_cfg = None
             for name, entry in self.layout_config.items():
                 if name == "default": continue
                 r_min, r_max = entry.get("aspect_range", [0, 99])
                 if is_portrait:
-                    r_min, r_max = 1.0/r_max, 1.0/r_min
+                    r_min, r_max = 1.0/r_max, 1.0/r_min if r_min else float("inf")
                 if r_min <= aspect <= r_max:
                     best_cfg = entry.get("portrait" if is_portrait else "landscape", entry.get("all"))
                     break
@@ -512,10 +515,7 @@ class BorderController:
 
     def format_preview_specs(self, preview_w, preview_h, is_zh=True):
         """EN: Format specs / CN: 格式化预览参数"""
-        scale = 4500.0 / 1200.0
-        final_w = int(preview_w * scale)
-        final_h = int(preview_h * scale)
-        
+        final_w, final_h = preview_w, preview_h
         actual_ratio = final_w / final_h
         ratio_str = None
         for r_name, r_val in [("3:2", 3/2), ("2:3", 2/3), ("4:3", 4/3), ("3:4", 3/4), 

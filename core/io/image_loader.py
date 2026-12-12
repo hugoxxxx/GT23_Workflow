@@ -19,18 +19,20 @@ class ImageLoader:
         t_start = time.perf_counter()
         
         # 1. EN: Load Image / CN: 加载图片
-        img = Image.open(img_path)
-        
-        # 2. EN: Use draft mode for fast preview loading (JPEG only)
-        # CN: 针对预览（小尺寸）开启 JPEG draft 模式以加速加载
-        if target_long_edge <= 1200 and getattr(img, 'format', '') == 'JPEG':
-            # EN: Target approx 2x preview size for draft to keep some head room
-            # CN: 为 draft 设置约 2 倍预览尺寸的目标，保留一定的采样余量
-            img.draft(img.mode, (target_long_edge * 2, target_long_edge * 2))
-        
-        # 3. EN: Handle EXIF orientation / CN: 自动处理 EXIF 旋转信息
-        img = ImageOps.exif_transpose(img)
-        
+        with Image.open(img_path) as source:
+            original_w, original_h = source.size
+            if source.getexif().get(274) in (5, 6, 7, 8):
+                original_w, original_h = original_h, original_w
+            if manual_rotation % 180:
+                original_w, original_h = original_h, original_w
+            long_edge = max(original_w, original_h)
+            ratio = target_long_edge / long_edge
+            timings["output_photo"] = (max(1, round(original_w * 4500 / long_edge)),
+                                       max(1, round(original_h * 4500 / long_edge)))
+            if target_long_edge <= 1200 and source.format == "JPEG":
+                source.draft(source.mode, (target_long_edge * 2, target_long_edge * 2))
+            img = ImageOps.exif_transpose(source)
+
         # 4. EN: Apply manual rotation (0, 90, 180, 270) / CN: 应用手动旋转
         if manual_rotation != 0:
             # EN: Negative sign for counter-clockwise consistency with GUI
@@ -45,7 +47,9 @@ class ImageLoader:
         
         # 6. EN: Smart Resize / CN: 智能缩放
         t_resize_start = time.perf_counter()
-        img = ImageLoader.smart_resize(img, target_long_edge)
+        size = (max(1, round(original_w * ratio)), max(1, round(original_h * ratio)))
+        if img.size != size:
+            img = img.resize(size, Image.Resampling.BILINEAR if target_long_edge <= 1200 else Image.Resampling.LANCZOS)
         timings['resize'] = time.perf_counter() - t_resize_start
         
         return img, timings
