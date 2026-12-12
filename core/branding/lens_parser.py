@@ -166,16 +166,10 @@ class LensParser:
         # EN: De-duplicate Make from Model / CN: 从型号中去重品牌名
         make = "" if make == "UNKNOWN" else make
         model = "" if model == "UNKNOWN" else model
-        dedup_model = model
-        if make and model and model.startswith(make):
-            make = "" if make == "UNKNOWN" else make
-        model = "" if model == "UNKNOWN" else model
-        dedup_model = model[len(make):].lstrip(" -_/") or model
-            
-        main_text = f"{make} {dedup_model}".strip() if make and dedup_model else (dedup_model or make)
-        if "HASSELBLAD" in make: 
-            main_text = f"HASSELBLAD {dedup_model or model or make}".strip()
-            
+        if make and model.startswith(make):
+            model = model[len(make):].lstrip(" -_/")
+        main_text = f"{make} {model}".strip()
+
         # EN: Sub-text generation / CN: 副标题字符串生成
         sub_segments = LensParser.prepare_segments(data, (0,0,0), data.get("use_lens_branding", True))
         sub_text = "".join([s["content"] for s in sub_segments if s["type"] == "text"])

@@ -82,6 +82,7 @@ class BorderPanel:
         self.auto_detect_var = tk.BooleanVar(value=True)
         self.rotation_var = tk.IntVar(value=0)
         self.sync_lr_var = tk.BooleanVar(value=True)
+        self.camera_logo_var = tk.BooleanVar(value=True)
         self.use_lens_branding_var = tk.BooleanVar(value=True)
         
         self.v_offset_var.trace_add("write", lambda *a: self._force_int(self.v_offset_var))
@@ -270,6 +271,7 @@ class BorderPanel:
             "font": self.font_scale_var, "font_sub": self.font_sub_px_var,
             "font_offset": self.font_offset_px_var,
             "theme": self.theme_var,
+            "camera_logo": self.camera_logo_var,
             "branding": self.use_lens_branding_var,
             "sync_lr": self.sync_lr_var,
             "target_ratio": self.target_ratio_var,
@@ -672,6 +674,7 @@ class BorderPanel:
             'framing': self.framing_var.get(),
             'font_spacing': self._get_int_safe(self.font_spacing_var, 0),
             'exif_global': bool(self.exif_global_var.get()),
+            'camera_logo': self.camera_logo_var.get(),
             'branding': bool(self.use_lens_branding_var.get()),
             'exif': {
                 'Make': self.exif_make_var.get().strip(),
@@ -720,6 +723,7 @@ class BorderPanel:
                 set_val(self.target_ratio_var, cfg['target_ratio'])
                 set_val(self.framing_var, cfg.get('framing', 'fit'))
             if 'font_spacing' in cfg: set_val(self.font_spacing_var, cfg['font_spacing'])
+            if 'camera_logo' in cfg: set_val(self.camera_logo_var, cfg['camera_logo'])
             if 'branding' in cfg: set_val(self.use_lens_branding_var, cfg['branding'])
             
             exif = cfg.get('exif')

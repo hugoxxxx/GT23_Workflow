@@ -115,7 +115,7 @@ class BorderController:
             'left_px', 'right_px', 'top_px', 'bottom_px', 
             'font_scale', 'font_sub_px', 'font_v_offset', 'font_spacing',
             'font_main_path', 'font_sub_path',
-            'theme', 'branding', 'auto_detect', 'film_combo', 'sync_lr',
+            'theme', 'branding', 'camera_logo', 'auto_detect', 'film_combo', 'sync_lr',
             'target_ratio', 'framing', 'mode', 'v_offset', 'h_offset'
         ]
         sync_data = {k: params[k] for k in sync_keys if k in params}
@@ -175,7 +175,7 @@ class BorderController:
                 film = dict(film_list).get(name, name)
         data = self.metadata_handler.get_data(path, is_digital_mode=mode == "digital", manual_film=film)
         edge = cfg.get("export_edge", 4500)
-        data.update(export_edge=edge, quality=cfg.get("quality", 95),
+        data.update(camera_logo=cfg.get("camera_logo", True), export_edge=edge, quality=cfg.get("quality", 95),
                     limit_size=cfg.get("limit_size", True), keep_exif=cfg.get("keep_exif", True))
         values = {**self.get_default_layout_paddings(), **cfg}
         fields = {"left": "left_px", "right": "right_px", "top": "top_px",

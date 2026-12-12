@@ -36,6 +36,11 @@ class SettingsGroup(ttk.Labelframe):
         self.setup_ui()
 
     def setup_ui(self):
+        self.camera_logo_toggle = ttk.Checkbutton(
+            self, variable=self.vars["camera_logo"], command=self.on_change,
+            bootstyle="round-toggle")
+        self.camera_logo_toggle.pack(anchor=W, padx=2, pady=(0, 2))
+
         # EN: Top Switches Row 1 / CN: 顶部开关行 1
         row_sw1 = ttk.Frame(self)
         row_sw1.pack(fill=X, pady=(0, 2))
@@ -220,6 +225,8 @@ class SettingsGroup(ttk.Labelframe):
         self.lang = lang
         self.config(text="边距与排版  ·  px" if lang == "zh" else "Margins & type  ·  px")
         self.update_labels()
+        self.camera_logo_toggle.config(text="使用相机图标（关闭用主标题字体）" if lang == "zh"
+                                       else "Camera logo (off: title font)")
         if hasattr(self, 'branding_toggle'):
             self.branding_toggle.config(text="开启镜头专属标识" if lang == "zh" else "Enable Lens Branding")
         if hasattr(self, 'sync_lr_toggle'):

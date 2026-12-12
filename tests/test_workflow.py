@@ -60,6 +60,45 @@ class WorkflowTests(unittest.TestCase):
             c.save_film("C")
         self.assertEqual(path.read_bytes(), b"{")
 
+    def test_camera_title_text(self):
+        from core.branding.lens_parser import LensParser
+        for make, model, expected in (("Canon", "EOS R5", "CANON EOS R5"),
+                                      ("Canon", "Canon EOS R5", "CANON EOS R5"),
+                                      ("Contax", "G2", "CONTAX G2"),
+                                      ("Nikon", "", "NIKON")):
+            data = {"Make": make, "Model": model}
+            self.assertEqual(LensParser.format_display_strings(data)[0], expected)
+            self.assertEqual(LensParser.format_display_strings(dict(data, show_model=0))[0],
+                             make.upper())
+
+    def test_camera_logo_switch(self):
+        from core.branding.logo_finder import LogoFinder
+        path = self.add("camera.jpg")
+        logo = self.root / "logo.png"
+        Image.new("RGBA", (160, 40), "black").save(logo)
+        self.output.mkdir()
+        cfg = dict(export_edge=2048, exif={"Make": "Contax", "Model": "G2"})
+        def render(dest=None):
+            return self.ctrl._render(path, cfg, dest, [], 0, 1, (0, 1))[0]
+
+        with patch.object(LogoFinder, "find_logo_path", return_value=str(logo)) as find:
+            icon = render()
+            icon_path = render(self.output)
+            self.assertEqual(find.call_count, 2)
+            find.reset_mock()
+            cfg["camera_logo"] = False
+            text = render()
+            text_path = render(self.output)
+            find.assert_not_called()
+            self.assertNotEqual(icon.tobytes(), text.tobytes())
+            cfg["camera_logo"] = True
+            find.return_value = None
+            self.assertEqual(render().tobytes(), text.tobytes())
+        with Image.open(self.output / icon_path) as first, Image.open(self.output / text_path) as second:
+            self.assertEqual(first.size, second.size)
+            self.assertNotEqual(first.tobytes(), second.tobytes())
+            self.assertEqual(second.getexif()[272], "G2")
+
     def test_preset_reload_and_export(self):
         c = self.ctrl
         c.user_settings_path = str(self.root / "user_presets.json")
@@ -266,8 +305,9 @@ class WorkflowTests(unittest.TestCase):
         for p in (a,b,c):
             self.ctrl.read_aspect(p)
             self.ctrl.update_image_config(p, {"_auto_layout": True, "exif": {"Make": "Keep"}})
-        count = self.ctrl.sync_config_to_similar(a, {"target_ratio": "4:5", "left_px": 20})
+        count = self.ctrl.sync_config_to_similar(a, {"target_ratio": "4:5", "left_px": 20, "camera_logo": False})
         self.assertEqual(count, 1)
         self.assertEqual(self.ctrl.get_image_config(b)["exif"]["Make"], "Keep")
+        self.assertFalse(self.ctrl.get_image_config(b)["camera_logo"])
         self.assertNotIn("_auto_layout", self.ctrl.get_image_config(b))
         self.assertNotIn("left_px", self.ctrl.get_image_config(c))

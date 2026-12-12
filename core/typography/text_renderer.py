@@ -63,7 +63,7 @@ class TextRenderer:
 
         # --- EN: LOGO RENDERING ---
         logo_drawn = False
-        if data.get('show_model', 1):
+        if data.get('camera_logo', True) and data.get('show_model', 1):
             make = str(data.get('Make') or "").strip()
             model = str(data.get('Model') or "").strip()
             logo_path = LogoFinder.find_logo_path(make, model, logo_dir)
