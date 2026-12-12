@@ -18,27 +18,21 @@ datas = [
     ('config', 'config'),      # Config files (layouts, films)
     ('assets/GT23_Icon.ico', 'assets'),  # Include ICO for runtime window icon
     ('assets/GT23_Icon.png', 'assets'),  # Window icon
-    # Fonts in use
-    ('assets/fonts/consola.ttf', 'assets/fonts'),
-    ('assets/fonts/LiquidCrystal-Bold.otf', 'assets/fonts'),
-    ('assets/fonts/LED Dot-Matrix1.ttf', 'assets/fonts'),
-    ('assets/fonts/intodotmatrix.ttf', 'assets/fonts'),
-    ('assets/fonts/palab.ttf', 'assets/fonts'),
-    ('assets/fonts/gara.ttf', 'assets/fonts'),
-    ('core', 'core'),          # Core modules
-    ('apps', 'apps'),          # App modules
-    ('gui', 'gui'),            # GUI modules
+    ('assets/fonts', 'assets/fonts'),
 ]
 
 # EN: Hidden imports (if needed)
 # CN: 隐式导入（如果需要）
-hiddenimports = []
+hiddenimports = ["piexif"]
 
 
 # EN: Explicitly include python311.dll to prevent "Failed to load Python DLL"
 # CN: 显式包含 python311.dll，防止出现“无法加载 Python DLL”的报错
 root = os.getenv("CONDA_PREFIX", sys.base_prefix)
 binary_overrides = []
+cairo = os.path.join(root, "Library", "bin", "cairo.dll")
+if os.path.isfile(cairo):
+    binary_overrides.append((cairo, "."))
 python_dll = os.path.join(root, "python311.dll")
 if os.path.exists(python_dll):
     binary_overrides.append((python_dll, "."))
@@ -53,7 +47,7 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
-        'matplotlib', 'scipy', 'pandas', 'PySide6', 'PyQt5', 'PyQt6',
+        'numpy', 'matplotlib', 'scipy', 'pandas', 'PySide6', 'PyQt5', 'PyQt6',
         'IPython', 'notebook', 'jedi', 'psutil', 'pytest', 'sqlite3',
         'libcrypto', 'mkl', 'mkl_rt', 'libiomp5md'
     ],
@@ -62,10 +56,6 @@ a = Analysis(
     cipher=block_cipher,
     noarchive=False,
 )
-
-# EN: Manual Binary Filtering - Stripping MKL/OpenMP bloat (150MB+)
-# CN: 手动二进制过滤 - 剥离 MKL/OpenMP 冗余（可缩减 150MB+）
-a.binaries = [x for x in a.binaries if not any(bloat in x[0].lower() for bloat in ['mkl_', 'libiomp', 'mkl_rt'])]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

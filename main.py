@@ -45,10 +45,12 @@ def main():
     # EN: Create application window / CN: 创建应用窗口
     app = ttk.Window(
         title=_title,
-        themename="cosmo",
+        themename="darkly",
         resizable=(True, True)
     )
 
+    if "--self-test" in sys.argv:
+        app.withdraw()
     screen_w = app.winfo_screenwidth()
     screen_h = app.winfo_screenheight()
     aspect_ratio = screen_w / screen_h
@@ -70,7 +72,8 @@ def main():
     else:
         # EN: Regular screen - Maximize by default (#1)
         # CN: 常规屏幕 - 默认最大化
-        app.state('zoomed')
+        if '--self-test' not in sys.argv:
+            app.state('zoomed')
         print(f"CN: [OK] 常规屏幕已激活默认最大化模式")
 
     # EN: Set window icon (Original PNG source, System-compliant buffer scale)
@@ -141,7 +144,24 @@ def main():
         print(f"CN: [!] 核心资源引导失败: {e}")
 
     # EN: Initialize main window / CN: 初始化主窗口
-    MainWindow(app)
+    window = MainWindow(app)
+    if "--self-test" in sys.argv:
+        app.withdraw()
+        from tempfile import TemporaryDirectory
+        from PIL import Image
+        with TemporaryDirectory() as folder:
+            path = os.path.join(folder, "test.jpg")
+            Image.new("RGB", (180, 120), "gray").save(path)
+            controller = window.border_panel.controller
+            cfg = {"target_ratio": "4:5", "exif": {"Model": "GT23"}}
+            preview, report = controller._render(path, cfg, None, [], 0, 1, (0, 1))
+            name, _ = controller._render(path, cfg, folder, [], 0, 1, (0, 1))
+            with Image.open(os.path.join(folder, name)) as out:
+                if (out.size != report["geometry"]["output"] or out.width * 5 != out.height * 4
+                        or out.getexif().get(272) != "GT23" or preview.width < 100):
+                    raise RuntimeError("预览、成品尺寸或 EXIF 自检失败")
+        app.destroy()
+        return
 
     # EN: Final Centering for Ultrawide (#2)
     # CN: 针对带鱼屏的最终居中修正 (#2)

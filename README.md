@@ -1,7 +1,7 @@
-﻿# GT23 Film Workflow (v2.4.0)
+﻿# GT23 Film Workflow (v2.5.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-2.4.0-blue.svg)](https://github.com/hugoxxxx/GT23_Workflow/releases)
+[![Version](https://img.shields.io/badge/version-2.5.0-blue.svg)](https://github.com/hugoxxxx/GT23_Workflow/releases)
 
 ---
 
@@ -12,7 +12,18 @@
 
 ---
 
-## ✨ Featured in v2.4.0 / 新特性
+## v2.5.0 使用说明
+
+1. 在「文件」选择输入和输出目录，或点击缩略图栏的 ＋ 添加照片。刷新文件夹会重建队列并重置逐图设置。
+2. 在「构图」选择比例。图标栏最右侧可交换横竖方向。拖动照片或滑块分配额外留白，双击照片恢复到居中位置。自由比例和没有额外空间的方向会锁定位置控件。
+3. 修改只作用于当前照片。需要批量应用时，可同步至同画幅、同旋转的照片，或点「应用样式到全部」。旋转和 EXIF 仍按照片保存。「信息」里的全局 EXIF 开关单独控制导出覆盖。
+4. 「导出全部」使用点击时的设置，停止操作会等待当前照片完成。重名成品自动追加序号，失败详情可在日志中查看。
+5. 「底片索引」超出容量时自动分页，点击生成的预览切换页面。
+
+Windows 通过 \`start_gui.bat\` 启动，使用 \`build_gui.bat\` 打包到 \`dist/v2.5.0/\`。安装依赖使用清华和阿里云镜像。相机图标库沿用外部 \`GT23_Assets/logos\` 目录。
+在开发环境中运行 \`python -m unittest discover -s tests -v\`。可执行文件支持 \`--self-test\`，使用临时测试照片核对预览、导出比例和 EXIF，成功退出码为 0。
+
+## ✨ Featured in v2.4.0 / 历史特性
 
 ### 🎨 Slate Teal Theme / 石板青主题
 - **Industrial Aesthetic**: Introducing an exclusive deep teal palette with Gamma 1.6 optical simulation. / **工业级质感**：全新的“石板青”方案，具备 Gamma 1.6 光学仿真特性与结构化漫反射投影模型。
