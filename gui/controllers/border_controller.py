@@ -10,6 +10,8 @@ import platform
 import subprocess
 import threading
 import json
+from concurrent.futures import ThreadPoolExecutor
+from PIL import Image
 from core.metadata import MetadataHandler
 from core.renderer import FilmRenderer
 from core.utils.bootstrapper import bootstrap_logos
@@ -33,6 +35,8 @@ class BorderController:
         
         # --- State Management (Now Encapsulated) ---
         self.state = BatchState()
+        self.preview_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="preview")
+        self.pending_preview = None
         self.input_folder = None
         
         # Load necessary singletons/handlers
@@ -115,7 +119,7 @@ class BorderController:
             'font_scale', 'font_sub_px', 'font_v_offset', 'font_spacing',
             'font_main_path', 'font_sub_path',
             'theme', 'branding', 'auto_detect', 'film_combo', 'sync_lr',
-            'v_offset', 'h_offset'
+            'target_ratio', 'mode', 'v_offset', 'h_offset'
         ]
         sync_data = {k: params[k] for k in sync_keys if k in params}
         
@@ -144,240 +148,98 @@ class BorderController:
 
     # --- Processing Logic ---
 
-    def run_batch(self, output_dir, global_cfg, film_list):
-        """
-        EN: Main batch processing loop using internal state
-        CN: 使用内部状态的主批量处理循环
-        """
-        self.stop_requested = False
-        files = self.state.get_paths()
-        total = len(files)
-        
-        if total == 0:
-            self.log("CN: [!] 队列内未找到待处理图片" if self.lang=="zh" else "EN: [!] No images in queue")
-            return
+    def _render(self, path, cfg, output, film_list, index, count, span):
+        """预览与导出共用参数解析，界面只传原始设置。"""
+        mode = cfg.get("mode", "film")
+        film = None
+        if mode == "film" and not cfg.get("auto_detect", True):
+            name = (cfg.get("film_combo") or "").strip()
+            if name and not name.startswith("--"):
+                film = dict(film_list).get(name, name)
+        data = self.metadata_handler.get_data(path, is_digital_mode=mode == "digital", manual_film=film)
+        values = {**self.get_default_layout_paddings(), **cfg}
+        fields = {"left": "left_px", "right": "right_px", "top": "top_px",
+                  "bottom": "bottom_px", "font_main_scale": "font_scale",
+                  "font_sub_scale": "font_sub_px", "font_spacing_scale": "font_spacing"}
+        for key, field in fields.items():
+            value = int(values[field])
+            if not 0 <= value <= (4500 if field in ("left_px", "right_px", "top_px", "bottom_px") else 1500):
+                raise ValueError(f"{field} 超出可用范围")
+            data["layout"][key] = value / 4500
+        for key in ("font_main_path", "font_sub_path", "font_v_offset", "target_ratio"):
+            if key in cfg:
+                data[key] = cfg[key]
+        aliases = {"Lens": "LensModel", "Shutter": "ExposureTimeStr", "Aperture": "FNumber"}
+        for key, val in cfg.get("exif", {}).items():
+            if val not in (None, ""):
+                data[aliases.get(key, key)] = val
+        theme = self.resolve_theme(cfg.get("theme", "light"))
+        prefix = f"{index+1:03}_" if theme in ("macaron", "rainbow", "sakura") else ""
+        image, report = self.renderer.process_image(
+            path, data, output, target_long_edge=4500 if output else 1200,
+            manual_rotation=cfg.get("rotation", 0), theme=theme, is_pure=mode == "pure",
+            use_lens_branding=cfg.get("branding", True), rainbow_index=index % 9,
+            rainbow_total=count, rainbow_range=span, output_prefix=prefix,
+            v_offset=cfg.get("v_offset", 0), h_offset=cfg.get("h_offset", 0))
+        if image is None:
+            raise RuntimeError("渲染结果为空")
+        return image, report
 
+    def _spans(self, paths, configs):
+        widths = []
+        for path in paths:
+            ratio = self.state.get_width(path)
+            if not ratio:
+                try:
+                    ratio = self.read_aspect(path)
+                except (OSError, ValueError, Image.DecompressionBombError):
+                    ratio = 1.0
+            widths.append(1 / ratio if configs.get(path, {}).get("rotation", 0) % 180 else ratio)
+        total = sum(widths)
+        start = 0
+        for width in widths:
+            yield start / total, (start + width) / total
+            start += width
+
+    def read_aspect(self, path):
+        with self.state.image_limit, Image.open(path) as img:
+            w, h = img.size
+            ratio = h / w if img.getexif().get(274) in (5, 6, 7, 8) else w / h
+        self.update_aspect_ratio_cache(path, ratio)
+        return ratio
+
+    def run_batch(self, output_dir, global_cfg, film_list, snapshot=None):
         try:
-            # EN: Pre-calculate total relative width for physical slice (Rainbow/Macaron)
-            relative_widths = []
-            total_rel_w = 0.0
-            for img_path in files:
-                rel_w = self.state.get_width(img_path)
-                if rel_w is None:
-                    try:
-                        # EN: Protect image open with semaphore (#5)
-                        with self.state.image_limit:
-                            with Image.open(img_path) as img:
-                                w, h = img.size
-                                rel_w = w / h
-                    except:
-                        rel_w = 1.6
-                relative_widths.append(rel_w)
-                total_rel_w += rel_w
-
-            current_w_accum = 0.0
-            
-            for i, img_path in enumerate(files):
+            files, configs = snapshot if snapshot is not None else (
+                self.state.get_paths(), self.state.get_all_configs())
+            total = len(files)
+            if not total:
+                raise ValueError("没有待导出照片")
+            os.makedirs(output_dir, exist_ok=True)
+            errors, saved = [], []
+            for i, (path, span) in enumerate(zip(files, self._spans(files, configs))):
                 if self.stop_requested:
-                    self.log("\n⚡ 用户手动终止处理" if self.lang == "zh" else "\n⚡ User canceled processing")
                     break
-
-                t_start = current_w_accum / total_rel_w
-                current_w_accum += relative_widths[i]
-                t_end = current_w_accum / total_rel_w
-
+                try:
+                    cfg = {**global_cfg, **configs.get(path, {})}
+                    if global_cfg.get("exif_global"):
+                        cfg["exif"] = global_cfg.get("exif", {})
+                    name, _ = self._render(path, cfg, output_dir, film_list, i, total, span)
+                    saved.append(name)
+                except Exception as exc:
+                    errors.append(f"{os.path.basename(path)} · {exc}")
+                    self.log(errors[-1])
                 if self.progress_callback:
-                    self.progress_callback(i + 1, total, os.path.basename(img_path))
-
-                # EN: Resolve configuration
-                cfg = self.state.get_config(img_path) or {}
-                is_digital = global_cfg.get('is_digital', False)
-                is_pure = global_cfg.get('is_pure', False)
-                theme_str = cfg.get('theme', global_cfg.get('theme', 'light'))
-                
-                # EN: Resolve film
-                m_film = global_cfg.get('manual_film')
-                if cfg and not cfg.get('auto_detect', True):
-                    m_film = cfg.get('film_combo')
-                
-                # EN: Resolve keyword from display name
-                for display_name, keyword in film_list:
-                    if m_film == display_name:
-                        m_film = keyword
-                        break
-
-                # EN: Resolve metadata
-                data = self.metadata_handler.get_data(img_path, is_digital_mode=is_digital, manual_film=m_film)
-                
-                # EN: Apply overrides
-                layout_cfg = cfg if cfg else global_cfg.get('layout', {})
-                # EN: Convert pixels to ratios based on 4500px reference
-                # CN: 基于 4500px 基准将像素转换为比例
-                ref = 4500.0
-                data['layout'].update({
-                    "left": layout_cfg.get('left_px', 180) / ref,
-                    "right": layout_cfg.get('right_px', 180) / ref,
-                    "top": layout_cfg.get('top_px', 180) / ref,
-                    "bottom": layout_cfg.get('bottom_px', 585) / ref,
-                    "font_main_scale": layout_cfg.get('font_scale', 144) / ref,
-                    "font_sub_scale": layout_cfg.get('font_sub_px', 112) / ref,
-                    "font_v_offset": layout_cfg.get('font_v_offset', 0) / ref,
-                    "font_spacing_scale": layout_cfg.get('font_spacing', 0) / ref
-                })
-                
-                # EN: Apply Font Overrides / CN: 应用字体覆盖
-                data['font_main_path'] = cfg.get('font_main_path', 'Default')
-                data['font_sub_path'] = cfg.get('font_sub_path', 'Default')
-                
-                exif_cfg = cfg.get('exif') if cfg else global_cfg.get('exif')
-                if exif_cfg:
-                    for k, v in exif_cfg.items():
-                        if v is not None and v != "":
-                            key = k if k != 'Lens' else 'LensModel'
-                            key = key if key != 'Shutter' else 'ExposureTimeStr'
-                            key = key if key != 'Aperture' else 'FNumber'
-                            data[key] = v
-                
-                data['target_ratio'] = cfg.get('target_ratio', global_cfg.get('target_ratio', 'Original'))
-
-                # EN: Theme mapping
-                theme_val = self.resolve_theme(theme_str)
-                r_range = (t_start, t_end)
-                r_idx = i % 9 
-                
-                out_prefix = ""
-                if theme_val in ["macaron", "rainbow", "sakura"]:
-                    out_prefix = f"{i+1:03d}_"
-
-                # EN: Render (Unpack tuple to avoid error)
-                _, _ = self.renderer.process_image(img_path, data, output_dir, 
-                                     manual_rotation=cfg.get('rotation', global_cfg.get('rotation', 0)),
-                                     theme=theme_val,
-                                     is_pure=is_pure,
-                                     use_lens_branding=global_cfg.get('use_branding', True),
-                                     rainbow_index=r_idx,
-                                     rainbow_total=total,
-                                     rainbow_range=r_range,
-                                     output_prefix=out_prefix,
-                                     v_offset=cfg.get('v_offset', 0),
-                                     h_offset=cfg.get('h_offset', 0))
-
+                    self.progress_callback(i + 1, total, os.path.basename(path))
             if self.complete_callback:
-                self.complete_callback({'success': True, 'processed': total if not self.stop_requested else i})
-                
-        except Exception as e:
-            import traceback
+                self.complete_callback(dict(success=len(saved) == total, processed=len(saved),
+                                            total=total, errors=errors, output_dir=output_dir,
+                                            cancelled=len(saved) + len(errors) < total))
+        except Exception as exc:
             if self.error_callback:
-                self.error_callback(traceback.format_exc())
-
-    def get_preview_image(self, img_path, is_digital, is_pure, manual_film, rotation, use_branding=True, panel_job_id=0):
-        """
-        EN: Generate a preview image using internal and passed state
-        CN: 使用内部和传入状态生成预览图
-        """
-        # EN: Sync with Panel's job ID to allow discard of stale renders (#4)
-        # CN: 与面板的 Job ID 同步，以便丢弃过时的渲染请求
-        self.state.sync_job_id(panel_job_id)
-        
-        job_id = panel_job_id
-        import time
-        t_start = time.perf_counter()
-        render_timings = {}
-        
-        cfg = self.state.get_config(img_path) or {}
-        m_film = manual_film
-        if cfg and not cfg.get('auto_detect', True):
-            m_film = cfg.get('film_combo')
-            
-        data = self.metadata_handler.get_data(img_path, is_digital_mode=is_digital, manual_film=m_film)
-        t_meta = time.perf_counter() - t_start
-
-        defaults = self.get_default_layout_paddings()
-        layout_cfg = cfg if cfg else {
-            "left_px": defaults["left_px"], "right_px": defaults["right_px"],
-            "top_px": defaults["top_px"], "bottom_px": defaults["bottom_px"],
-            "font_scale": defaults["font_scale"], "font_sub_px": defaults["font_sub_px"],
-            "font_v_offset": 0, "font_spacing": defaults["font_spacing"]
-        }
-        ref = 4500.0
-        data['layout'].update({
-            "left": layout_cfg.get('left_px', defaults["left_px"]) / ref,
-            "right": layout_cfg.get('right_px', defaults["right_px"]) / ref,
-            "top": layout_cfg.get('top_px', defaults["top_px"]) / ref,
-            "bottom": layout_cfg.get('bottom_px', defaults["bottom_px"]) / ref,
-            "font_main_scale": layout_cfg.get('font_scale', defaults["font_scale"]) / ref,
-            "font_sub_scale": layout_cfg.get('font_sub_px', defaults["font_sub_px"]) / ref,
-            "font_v_offset": layout_cfg.get('font_v_offset', 0) / ref,
-            "font_spacing_scale": layout_cfg.get('font_spacing', defaults["font_spacing"]) / ref
-        })
-        
-        # EN: Apply Font Overrides / CN: 应用字体覆盖
-        data['font_main_path'] = cfg.get('font_main_path', 'Default')
-        data['font_sub_path'] = cfg.get('font_sub_path', 'Default')
-        
-        exif_cfg = cfg.get('exif')
-        if exif_cfg:
-            for k, v in exif_cfg.items():
-                if v is not None and v != "":
-                    key = k if k != 'Lens' else 'LensModel'
-                    key = key if key != 'Shutter' else 'ExposureTimeStr'
-                    key = key if key != 'Aperture' else 'FNumber'
-                    data[key] = v
-        
-        data['target_ratio'] = cfg.get('target_ratio', 'Original')
-
-        theme_str = cfg.get('theme', 'light')
-        theme_val = self.resolve_theme(theme_str)
-
-        r_index = 0
-        r_total = 1
-        r_range = (0.0, 1.0)
-        
-        all_paths = self.state.get_paths()
-        if theme_val in ["macaron", "rainbow", "sakura"] and all_paths:
-            r_total = len(all_paths)
-            norm_img_path = os.path.normcase(os.path.normpath(img_path))
-            
-            for idx, p in enumerate(all_paths):
-                if p == norm_img_path:
-                    r_index = idx % 9
-                    break
-            
-            total_rel_w = sum(self.state.get_width(p) or 1.6 for p in all_paths)
-            curr_accum = 0.0
-            for p in all_paths:
-                if p == norm_img_path:
-                    w = self.state.get_width(p) or 1.6
-                    r_range = (curr_accum / total_rel_w, (curr_accum + w) / total_rel_w)
-                    break
-                curr_accum += self.state.get_width(p) or 1.6
-
-        # EN: Render (Unpack tuple for info)
-        final_pil, _ = self.renderer.process_image(img_path, data, None, 
-                                         target_long_edge=1200, 
-                                         manual_rotation=rotation,
-                                         theme=theme_val,
-                                         is_pure=is_pure,
-                                         use_lens_branding=use_branding,
-                                         rainbow_index=r_index,
-                                         rainbow_total=r_total,
-                                         rainbow_range=r_range,
-                                         v_offset=cfg.get('v_offset', 0),
-                                         h_offset=cfg.get('h_offset', 0),
-                                         timing_results=render_timings)
-        
-        total_time = time.perf_counter() - t_start
-        performance_report = {
-            'total': total_time,
-            'metadata': t_meta,
-            'render_breakdown': render_timings
-        }
-        
-        # EN: Final check if this job is still relevant (#4)
-        if not self.state.is_job_current(job_id):
-            return None, performance_report
-            
-        return final_pil, performance_report
+                self.error_callback(str(exc))
+            else:
+                raise
 
     def resolve_theme(self, theme_str):
         """EN: Map localized theme name to internal key / CN: 将本地化主题名映射到内部键值"""
@@ -404,11 +266,8 @@ class BorderController:
             if not files: return None
             
             first_img = os.path.join(folder, files[0])
-            with Image.open(first_img) as img:
-                w, h = img.size
-                aspect = w / h
-                is_portrait = h > w
-            
+            aspect = self.read_aspect(first_img)
+            is_portrait = aspect < 1
             layout_config = self.load_layout_config()
             best_cfg = None
             
@@ -423,7 +282,8 @@ class BorderController:
             
             if best_cfg:
                 return best_cfg
-        except: pass
+        except (OSError, ValueError, KeyError) as exc:
+            self.log(str(exc))
         return None
 
     def load_layout_config(self):
@@ -543,48 +403,30 @@ class BorderController:
         """EN: Load UI state DTO from BatchState / CN: 从 BatchState 加载纯数据 DTO"""
         return self.state.get_config(path)
 
-    def request_preview(self, img_path, is_digital, is_pure, manual_film, rotation, use_branding, success_callback, error_callback):
-        """
-        EN: Request async rendering of preview with Job ID and thread management.
-        CN: 异步请求渲染预览图，支持 Job ID 校验与线程调度。
-        """
-        import threading
-        
-        # 1. EN: Get atomic job ID from BatchState
-        # CN: 从 BatchState 获取原子性的 Job ID
-        job_id = self.state.get_next_job_id()
-        
+    def request_preview(self, path, film_list, success_callback, error_callback):
+        job = self.state.get_next_job_id()
+        paths = self.state.get_paths()
+        configs = self.state.get_all_configs()
+        if self.pending_preview:
+            self.pending_preview.cancel()
+
         def worker():
             try:
-                # EN: Call the synchronous preview image generator
-                # CN: 调用同步预览图生成器
-                final_pil, report = self.get_preview_image(
-                    img_path=img_path,
-                    is_digital=is_digital,
-                    is_pure=is_pure,
-                    manual_film=manual_film,
-                    rotation=rotation,
-                    use_branding=use_branding,
-                    panel_job_id=job_id
-                )
-                
-                # EN: Check if the job is still current
-                # CN: 检查该渲染任务是否仍然是最新的
-                if not self.state.is_job_current(job_id) or final_pil is None:
+                if not self.state.is_job_current(job):
                     return
-                
-                # EN: Safe execution of success callback
-                # CN: 安全回调成功函数
-                success_callback(final_pil, report, job_id)
-            except Exception as e:
-                # EN: Check if still relevant before invoking error callback
-                # CN: 触发错误回调前再次校验相关性
-                if self.state.is_job_current(job_id):
-                    error_callback(str(e), job_id)
-                    
-        # EN: Dispatch daemon worker thread
-        # CN: 调度后台守护线程执行渲染
-        threading.Thread(target=worker, daemon=True).start()
+                index = paths.index(path)
+                cfg = configs.get(path, {})
+                span = (0, 1)
+                if self.resolve_theme(cfg.get("theme")) in ("rainbow", "sakura", "macaron"):
+                    span = list(self._spans(paths, configs))[index]
+                image, report = self._render(path, cfg, None, film_list, index, len(paths), span)
+                if self.state.is_job_current(job):
+                    success_callback(image, {"total": report["total"], "render_breakdown": report}, job)
+            except Exception as exc:
+                if self.state.is_job_current(job):
+                    error_callback(str(exc), job)
+
+        self.pending_preview = self.preview_pool.submit(worker)
 
     def save_border_preset(self, name, cfg):
         """EN: Save current border settings as a preset / CN: 将当前边框设置保存为预设"""
@@ -615,11 +457,7 @@ class BorderController:
         try:
             aspect = self.state.get_width(img_path)
             if aspect is None:
-                with Image.open(img_path) as img:
-                    w, h = img.size
-                    aspect = w / h
-                    self.update_aspect_ratio_cache(img_path, aspect)
-
+                aspect = self.read_aspect(img_path)
             is_portrait = aspect < 0.95
             best_cfg = None
             for name, entry in self.layout_config.items():
@@ -664,130 +502,13 @@ class BorderController:
         return getattr(self, '_worker_thread', None) is not None and self._worker_thread.is_alive()
 
     def start_batch_processing_from_dict(self, output_dir, cfg, film_list):
-        """EN: Safe multi-threaded batch launch using clean DTO / CN: 安全的异步批量导出运行"""
-        import threading
-        
-        exif = cfg.get('exif', {})
-        global_cfg = {
-            'is_digital': cfg.get('mode') == "digital",
-            'is_pure': cfg.get('mode') == "pure",
-            'theme': cfg.get('theme', 'light'),
-            'rotation': cfg.get('rotation', 0),
-            'layout': {
-                "left_px": cfg.get("left_px", 180),
-                "right_px": cfg.get("right_px", 180),
-                "top_px": cfg.get("top_px", 180),
-                "bottom_px": cfg.get("bottom_px", 585),
-                "font_sub_px": cfg.get("font_sub_px", 112),
-                "font_v_offset": cfg.get("font_v_offset", 0)
-            },
-            'exif': {
-                'Make': exif.get('Make', '').strip(),
-                'Model': exif.get('Model', '').strip(),
-                'LensModel': exif.get('Lens', '').strip(),
-                'ExposureTimeStr': exif.get('Shutter', '').strip(),
-                'FNumber': exif.get('Aperture', '').strip(),
-                'ISO': exif.get('ISO', '').strip(),
-                'show_make': exif.get('show_make', 1),
-                'show_model': exif.get('show_model', 1),
-                'show_shutter': exif.get('show_shutter', 1),
-                'show_aperture': exif.get('show_aperture', 1),
-                'show_iso': exif.get('show_iso', 1),
-                'show_lens': exif.get('show_lens', 1),
-            },
-            'use_branding': cfg.get('branding', True)
-        }
-        
-        manual_film = None
-        if not global_cfg['is_digital']:
-            manual_film = cfg.get('film_combo')
-        global_cfg['manual_film'] = manual_film
-
-        def run_work():
-            self.run_batch(output_dir=output_dir, global_cfg=global_cfg, film_list=film_list)
-            
-        self._worker_thread = threading.Thread(target=run_work, daemon=True)
+        if self.is_processing():
+            return
+        self.stop_requested = False
+        snapshot = self.state.get_paths(), self.state.get_all_configs()
+        self._worker_thread = threading.Thread(target=self.run_batch,
+            args=(output_dir, cfg, list(film_list), snapshot), daemon=False)
         self._worker_thread.start()
-
-    def resolve_ratio_locked_sync(self, img_path, ratio_str, current_cfg, param_shadow, is_offset, sync_lr):
-        """
-        EN: Auto-calculate paddings via centralized LayoutCalculator to maintain target ratio.
-        CN: 比例锁定联动逻辑：调用统一解算器自动计算并补齐其余边际并返回更新后的边距 DTO。
-        """
-        try:
-            path_norm = os.path.normcase(os.path.normpath(img_path))
-            img_ratio = self.state.get_width(path_norm)
-            if not img_ratio: return None
-            
-            ref_w = 4000.0
-            ref_h = ref_w / img_ratio
-            
-            def get_int_safe(val, default=180):
-                try: return int(float(val)) if val is not None and str(val).strip() != "" else default
-                except: return default
-
-            if is_offset:
-                base_p = {
-                    "l": get_int_safe(param_shadow.get("left", "180"), 180),
-                    "r": get_int_safe(param_shadow.get("right", "180"), 180),
-                    "t": get_int_safe(param_shadow.get("top", "180"), 180),
-                    "b": get_int_safe(param_shadow.get("bottom", "585"), 585)
-                }
-            else:
-                base_p = {
-                    "l": get_int_safe(current_cfg.get("left_px"), 0),
-                    "r": get_int_safe(current_cfg.get("right_px"), 0),
-                    "t": get_int_safe(current_cfg.get("top_px"), 0),
-                    "b": get_int_safe(current_cfg.get("bottom_px"), 0)
-                }
-                
-                changed = []
-                if str(current_cfg.get("left_px")) != str(param_shadow.get("left")): changed.append("w")
-                if str(current_cfg.get("right_px")) != str(param_shadow.get("right")): changed.append("w")
-                if str(current_cfg.get("top_px")) != str(param_shadow.get("top")): changed.append("h")
-                if str(current_cfg.get("bottom_px")) != str(param_shadow.get("bottom")): changed.append("h")
-                
-                is_free_mode = "Original" in ratio_str or "原图" in ratio_str
-                if not is_free_mode and changed:
-                    parts = ratio_str.split(':')
-                    target_r = 1.0
-                    if len(parts) == 2:
-                        try: target_r = float(parts[0]) / float(parts[1])
-                        except: pass
-                    
-                    l, r, t, b = base_p["l"], base_p["r"], base_p["t"], base_p["b"]
-                    
-                    if "w" in changed and "h" not in changed:
-                        total_w = ref_w + l + r
-                        needed_h_total = total_w / target_r
-                        needed_paddings_h = needed_h_total - ref_h
-                        new_b = max(10, int(needed_paddings_h - t))
-                        base_p["b"] = new_b
-                    elif "h" in changed and "w" not in changed:
-                        total_h = ref_h + t + b
-                        needed_w_total = total_h * target_r
-                        needed_paddings_w = needed_w_total - ref_w
-                        if sync_lr:
-                            new_side = max(10, int(needed_paddings_w / 2))
-                            base_p["l"] = new_side
-                            base_p["r"] = new_side
-                        else:
-                            new_r = max(10, int(needed_paddings_w - l))
-                            base_p["r"] = new_r
-            
-            prediction = LayoutCalculator.preview_ui_paddings(
-                ref_w, ref_h, ratio_str, base_p, 
-                current_cfg.get("h_offset", 0), current_cfg.get("v_offset", 0)
-            )
-            return {
-                "left_px": str(prediction["left"]),
-                "right_px": str(prediction["right"]),
-                "top_px": str(prediction["top"]),
-                "bottom_px": str(prediction["bottom"])
-            }
-        except Exception as e:
-            print(f"DEBUG: Controller Ratio sync failed: {e}")
-        return None
 
     def format_preview_specs(self, preview_w, preview_h, is_zh=True):
         """EN: Format specs / CN: 格式化预览参数"""

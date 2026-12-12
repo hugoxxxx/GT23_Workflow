@@ -179,7 +179,7 @@ def process_border_batch(input_dir, output_dir, is_digital=False, manual_film=No
         
         # EN: Return result / CN: 返回结果
         results['processed'] = results['success']
-        results['success'] = results['success'] > 0  # Logic success if at least one OK
+        results['success'] = results['processed'] == total and total > 0
         results['message'] = _t(f"已完成！成功 {results['processed']}/{total}", f"Done! Success {results['processed']}/{total}")
         return results
         

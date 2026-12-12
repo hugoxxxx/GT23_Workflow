@@ -27,13 +27,21 @@ class ExifEditor:
         except: 
             pass
 
-        if not piexif or not original_path or not os.path.exists(original_path):
-            return raw_fallback
-            
+        if not piexif:
+            # 无依赖时也必须去掉已应用的方向，不能把旧方向写回成品。
+            tags = Image.Exif()
+            if raw_fallback:
+                tags.load(raw_fallback)
+            tags[274] = 1
+            for key, tag in (("Make", 271), ("Model", 272)):
+                if data.get(key):
+                    tags[tag] = str(data[key])
+            return tags.tobytes()
+
         try:
-            # 1. EN: Load original EXIF / CN: 加载原始 EXIF
-            exif_dict = piexif.load(original_path)
-            
+            exif_dict = piexif.load(raw_fallback) if raw_fallback else {"0th": {}, "Exif": {}}
+            exif_dict["0th"][piexif.ImageIFD.Orientation] = 1
+            data = {k: v for k, v in data.items() if v not in ("Unknown", "Unknown Lens")}
             # 2. EN: Patch 0th IFD (Make, Model) / CN: 更新 0th IFD (品牌、型号)
             if data.get('Make'):
                 exif_dict["0th"][piexif.ImageIFD.Make] = str(data['Make']).encode('utf-8')
@@ -79,6 +87,4 @@ class ExifEditor:
 
             return piexif.dump(exif_dict)
         except Exception as e:
-            # EN: Silently fallback to original EXIF on error
-            # CN: 出错时静默回退到原始 EXIF
-            return raw_fallback
+            raise ValueError(f"无法写入 EXIF: {e}") from e

@@ -1,3 +1,4 @@
+from core.io.saver import save_jpeg
 # contact_sheet.py
 import os
 import sys
@@ -44,22 +45,16 @@ class ContactSheetPro:
                 # CN: 使用手动关键字重新提取，确保拿到匹配库后的 EdgeCode 和颜色
                 sample_data = self.meta.get_data(img_paths[0], manual_film=user_keyword)
 
-            # 2. 调度渲染器执行
-            layout_key = self.meta.detect_batch_layout(img_paths)
-            cfg = self.meta.get_contact_layout(layout_key)
-            renderer = self.renderers.get(layout_key, self.renderers["66"])
-            
-            canvas, user_emulsion = renderer.prepare_canvas(cfg.get("canvas_w", 4800), cfg.get("canvas_h", 6000))
-            # EN: Inject sample_data directly to the renderer
-            # CN: 将已经确定好的 sample_data 直接注入渲染器，实现整卷信息统一
-            canvas = renderer.render(canvas, img_paths, cfg, self.meta, user_emulsion, sample_data=sample_data)
-
-            # 3. 保存 (无页脚)
-            if not os.path.exists(output_dir): os.makedirs(output_dir)
-            save_path = os.path.join(output_dir, f"ContactSheet_{layout_key}.jpg")
-            canvas.save(save_path, quality=95)
-            print(f"EN: [✔] Contact sheet saved to: {save_path} | CN: [✔] 索引页已保存至: {save_path}")
-            
+            key = self.meta.detect_batch_layout(img_paths)
+            orientation = None
+            if key == "645_6x8_43":
+                orientation = "P" if input("645 方向 L/P [L]: ").strip().upper() == "P" else "L"
+            result = self.generate(input_dir, output_dir, format=key, manual_film=user_keyword,
+                                   orientation=orientation, emulsion_number=input("乳剂号 / Emulsion: ").strip(),
+                                   progress_callback=print)
+            if not result["success"]:
+                raise ValueError(result["message"])
+            return result
         except Exception as e:
             print("\n" + "="*60)
             print("CN: [!] 程序运行出错 / EN: Program Error")
@@ -195,44 +190,51 @@ class ContactSheetPro:
                 orientation = "L"
             
             cfg = self.meta.get_contact_layout(layout_key)
-            renderer = self.renderers.get(layout_key, self.renderers["66"])
+            renderer = self.renderers[layout_key]
+            grid = self.meta.get_contact_layout(f"645_{orientation}") if layout_key == "645" else cfg
+            capacity = {"66": 12, "67": 10, "135HF": 72}.get(layout_key)
+            if capacity is None:
+                capacity = int(grid["cols"]) * int(grid["rows"])
+            if capacity < 1:
+                raise ValueError("索引页容量必须大于零")
+            os.makedirs(output_dir, exist_ok=True)
+            pages = []
+            for start in range(0, len(img_paths), capacity):
+                # EN: 3. Render canvas / CN: 3. 渲染画布
+                if progress_callback:
+                    progress_callback(_t("正在渲染索引页...", "Rendering contact sheet..."))
             
-            # EN: 3. Render canvas / CN: 3. 渲染画布
-            if progress_callback:
-                progress_callback(_t("正在渲染索引页...", "Rendering contact sheet..."))
+                # EN: Pass emulsion_number to prepare_canvas to avoid input() in GUI mode / CN: 传递乳剂号到prepare_canvas避免GUI模式下的input()
+                canvas, user_emulsion = renderer.prepare_canvas(
+                    cfg.get("canvas_w", 4800), 
+                    cfg.get("canvas_h", 6000),
+                    emulsion_number=emulsion_number
+                )
             
-            # EN: Pass emulsion_number to prepare_canvas to avoid input() in GUI mode / CN: 传递乳剂号到prepare_canvas避免GUI模式下的input()
-            canvas, user_emulsion = renderer.prepare_canvas(
-                cfg.get("canvas_w", 4800), 
-                cfg.get("canvas_h", 6000),
-                emulsion_number=emulsion_number
-            )
+                # EN: Pass orientation to render for 645 format to avoid input() in GUI mode / CN: 传递方向参数给645画幅渲染器避免GUI模式下的input()
+                canvas = renderer.render(
+                    canvas,
+                    img_paths[start:start + capacity],
+                    cfg,
+                    self.meta,
+                    user_emulsion,
+                    sample_data=sample_data,
+                    orientation=orientation,
+                    show_date=show_date,
+                    show_exif=show_exif
+                )
             
-            # EN: Pass orientation to render for 645 format to avoid input() in GUI mode / CN: 传递方向参数给645画幅渲染器避免GUI模式下的input()
-            canvas = renderer.render(
-                canvas,
-                img_paths,
-                cfg,
-                self.meta,
-                user_emulsion,
-                sample_data=sample_data,
-                orientation=orientation,
-                show_date=show_date,
-                show_exif=show_exif
-            )
-            
-            # EN: 4. Save output / CN: 4. 保存输出
-            if not os.path.exists(output_dir):
-                os.makedirs(output_dir)
-            save_path = os.path.join(output_dir, f"ContactSheet_{layout_key}.jpg")
-            canvas.save(save_path, quality=95)
-            
-            if progress_callback:
-                progress_callback(_t(f"已保存至: {save_path}", f"Saved to: {save_path}"))
-            
+                suffix = f"_{len(pages)+1:03}" if len(img_paths) > capacity else ""
+                dest = os.path.join(output_dir, f"ContactSheet_{layout_key}{suffix}.jpg")
+                filename, _ = save_jpeg(canvas, dest)
+                pages.append(os.path.join(output_dir, filename))
+                if progress_callback:
+                    progress_callback(_t(f"已保存至 {pages[-1]}", f"Saved to {pages[-1]}"))
+
             return {
                 'success': True,
-                'output_path': save_path,
+                'output_path': pages[0],
+                'output_paths': pages,
                 'layout_detected': layout_key,
                 'frames_count': len(img_paths),
                 'message': _t("成功", "Success")

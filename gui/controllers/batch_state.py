@@ -1,3 +1,4 @@
+from copy import deepcopy
 # gui/controllers/batch_state.py
 """
 EN: Thread-safe state management for image batches
@@ -56,16 +57,16 @@ class BatchState:
                 if p_norm in self._image_configs:
                     del self._image_configs[p_norm]
             else:
-                self._image_configs[p_norm] = params
+                self._image_configs[p_norm] = deepcopy(params)
                 
     def get_config(self, path):
         p_norm = os.path.normcase(os.path.normpath(path))
         with self._lock:
-            return self._image_configs.get(p_norm)
+            return deepcopy(self._image_configs.get(p_norm))
             
     def get_all_configs(self):
         with self._lock:
-            return dict(self._image_configs) # EN: Return a copy / CN: 返回副本防止外部修改
+            return deepcopy(self._image_configs) # EN: Return a copy / CN: 返回副本防止外部修改
             
     # --- Width Cache Management (#3) / 宽度缓存管理 ---
     

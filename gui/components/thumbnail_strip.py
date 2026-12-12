@@ -1,3 +1,4 @@
+from gui.components.dispatch import Dispatcher
 # gui/components/thumbnail_strip.py
 """
 EN: XHS-style horizontal thumbnail strip for image selection
@@ -40,7 +41,9 @@ class ThumbnailStrip(ttk.Frame):
         self.canvas.create_window((0, 0), window=self.inner_frame, anchor=NW)
         
         self.inner_frame.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
+        self.ui = Dispatcher(self)
+        self.canvas.bind("<MouseWheel>", self._on_mousewheel)
+        self.bind("<Destroy>", lambda e: self.executor.shutdown(wait=False, cancel_futures=True) if e.widget == self else None, add="+")
         
         self.executor = ThreadPoolExecutor(max_workers=4)
 
@@ -64,6 +67,7 @@ class ThumbnailStrip(ttk.Frame):
 
     def update_images(self, paths):
         """EN: Load and render thumbnails from list of paths / CN: 从路径列表加载并渲染缩略图"""
+        self.thumbs.clear()
         # Clear old
         for widget in self.inner_frame.winfo_children():
             widget.destroy()
@@ -141,7 +145,7 @@ class ThumbnailStrip(ttk.Frame):
                                 target_lbl.configure(image=photo, text="")
                         except Exception:
                             pass
-                    self.after(0, safe_update)
+                    self.ui.post(safe_update)
             except Exception:
                 pass
                 

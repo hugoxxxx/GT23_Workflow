@@ -1,4 +1,5 @@
 import os
+import tempfile
 from PIL import Image
 
 class ImageSaver:
@@ -29,16 +30,32 @@ class ImageSaver:
         else:
             img_to_save = canvas.convert("RGB")
             
-        # 3. EN: Initial Save / CN: 初始保存
-        img_to_save.save(save_path, "JPEG", quality=quality, subsampling=0, exif=exif_bytes)
-        
-        # 4. EN: Quality Guard / CN: 质量守卫 (针对大图进行二次压缩)
-        try:
-            f_size = os.path.getsize(save_path) / (1024 * 1024)
-            if f_size > 10.0:
-                img_to_save.save(save_path, "JPEG", quality=92, subsampling=0, exif=exif_bytes)
-                f_size = os.path.getsize(save_path) / (1024 * 1024)
-        except:
-            f_size = 0
-            
-        return os.path.basename(save_path), f_size
+        return save_jpeg(img_to_save, save_path, quality, exif_bytes or b"")
+
+
+def save_jpeg(image, path, quality=95, exif=b""):
+    """先完整编码，再独占发布。重复导出或同名输入均保留已有作品。"""
+    folder = os.path.dirname(path) or "."
+    stem, ext = os.path.splitext(path)
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+        staging = tmp.name
+    try:
+        for level in (quality, min(quality, 92)):
+            image.save(staging, "JPEG", quality=level, subsampling=0, exif=exif)
+            size = os.path.getsize(staging) / (1024 * 1024)
+            if size <= 10:
+                break
+        for index in range(1, 10001):
+            dest = path if index == 1 else f"{stem}_{index}{ext}"
+            try:
+                if os.name == "nt":
+                    os.rename(staging, dest)
+                else:
+                    os.link(staging, dest)
+                return os.path.basename(dest), size
+            except FileExistsError:
+                continue
+        raise FileExistsError(path)
+    finally:
+        if os.path.exists(staging):
+            os.unlink(staging)

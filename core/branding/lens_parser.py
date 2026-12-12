@@ -173,7 +173,7 @@ class LensParser:
             main_text = f"HASSELBLAD {dedup_model or model or make}".strip()
             
         # EN: Sub-text generation / CN: 副标题字符串生成
-        sub_segments = LensParser.prepare_segments(data, (0,0,0))
+        sub_segments = LensParser.prepare_segments(data, (0,0,0), data.get("use_lens_branding", True))
         sub_text = "".join([s["content"] for s in sub_segments if s["type"] == "text"])
         
         return main_text, sub_text

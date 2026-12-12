@@ -263,7 +263,7 @@ class ContactPanel:
             files = [f for f in os.listdir(folder) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
             if files:
                 img_path = os.path.join(folder, files[0])
-                detected_format = self.meta.detect_batch_layout([img_path])
+                detected_format = self.meta.detect_batch_layout([os.path.join(folder, f) for f in sorted(files)])
                 if detected_format:
                     self.detected_format = detected_format
                     # EN: Display only format code / CN: 只显示画幅代码
@@ -604,6 +604,7 @@ class ContactPanel:
             )
             
             if result['success']:
+                progress_update(f"{len(result['output_paths'])} 页 / pages · {result['frames_count']} 张 / frames")
                 self.parent.after(0, lambda path=result['output_path']: self.on_generation_complete(path))
             else:
                 self.parent.after(0, lambda msg=result['message']: self.on_generation_error(msg))

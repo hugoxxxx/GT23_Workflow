@@ -1,5 +1,6 @@
 # gui/panels/border_panel.py
 import os
+from gui.components.dispatch import Dispatcher
 import sys
 import platform
 import subprocess
@@ -29,7 +30,8 @@ class BorderPanel:
             lang: UI language ("zh" or "en") / 界面语言（"zh" 或 "en"）
         """
         self.parent = parent
-        self.worker_thread = None
+        self.ui = Dispatcher(parent)
+        self.current_image_path = None
         self.preview_thread = None
         self.preview_after_id = None # EN: Debounce timer ID / CN: 防抖计时器 ID
         self.film_list = []
@@ -41,10 +43,10 @@ class BorderPanel:
         # EN: Controller for decoupled logic / CN: 用于逻辑解耦的控制器
         self.controller = BorderController(
             lang=self.lang,
-            log_callback=self.log,
-            progress_callback=self._process_feedback,
-            complete_callback=self.on_processing_complete,
-            error_callback=self.on_processing_error
+            log_callback=lambda *a: self.ui.post(self.log, *a),
+            progress_callback=lambda *a: self.ui.post(self._process_feedback, *a),
+            complete_callback=lambda *a: self.ui.post(self.on_processing_complete, *a),
+            error_callback=lambda *a: self.ui.post(self.on_processing_error, *a)
         )
         
         defaults = self.controller.get_default_layout_paddings()
@@ -114,7 +116,10 @@ class BorderPanel:
         self.load_font_library()
 
         # EN: Auto-load photos_in if exists / CN: 自动加载 photos_in 文件夹（如果存在）
-        default_in = os.path.join(os.getcwd(), "photos_in")
+        self.initial_cfg = self._get_config_from_ui()
+        self.parent.bind("<Destroy>", self._shutdown, add="+")
+        base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
+        default_in = os.path.join(base, "photos_in")
         if os.path.exists(default_in):
             self.input_folder_var.set(default_in)
             self.refresh_input_folder()
@@ -211,10 +216,10 @@ class BorderPanel:
         
         # EN: Only dropdowns and Booleans trigger immediate redraw
         # CN: 仅下拉框与布尔开关触发立即重绘，输入框改为失焦/回车重绘
-        self.theme_var.trace('w', lambda *args: self.on_params_changed(sync_all=True))
+        self.theme_var.trace('w', lambda *args: self.on_params_changed())
         self.target_ratio_var.trace('w', self._on_ratio_changed_aesthetic)
-        self.use_lens_branding_var.trace('w', lambda *args: self.on_params_changed(sync_all=True))
-        self.auto_detect_var.trace('w', lambda *args: self.on_params_changed(sync_all=True))
+        self.use_lens_branding_var.trace('w', lambda *args: self.on_params_changed())
+        self.auto_detect_var.trace('w', lambda *args: self.on_params_changed())
         
         # EN: Film selection / CN: 胶片选择
         film_selection_text = "胶片选择" if self.lang == "zh" else "Film Selection"
@@ -360,7 +365,6 @@ class BorderPanel:
         self.log_text.pack(fill=BOTH, expand=YES)
         
         # EN: Auto-detect / CN: 自动检测
-        self.auto_detect_photos_in()
         self.refresh_thumb_strip()
         
         # EN: Force initial mode sync / CN: 强制初始模式同步
@@ -399,7 +403,7 @@ class BorderPanel:
     def update_language(self, lang):
         """EN: Update UI language / CN: 更新界面语言"""
         self.lang = lang
-        is_running = self.worker_thread is not None and self.worker_thread.is_alive()
+        is_running = self.controller.is_processing()
         
         texts = {
             "zh": {
@@ -476,105 +480,64 @@ class BorderPanel:
         self.rotation_var.set((self.rotation_var.get() + 90) % 360)
         self.on_params_changed()
 
-    def auto_detect_photos_in(self):
-        script_dir = os.path.dirname(os.path.abspath(sys.argv[0]))
-        default_photos_in = os.path.join(script_dir, "photos_in")
-        if os.path.exists(default_photos_in):
-            count = self.controller.scan_folder(default_photos_in)
-            if count > 0:
-                all_paths = self.controller.state.get_paths()
-                self._update_batch_width_cache(all_paths)
-                self.refresh_thumb_strip()
-                self.update_file_count()
-                self.log(f"CN: 已自动检测到 photos_in 文件夹，共 {count} 张图片 / EN: Auto-detected photos_in folder with {count} images")
+    def _shutdown(self, event):
+        if event.widget == self.parent:
+            self.controller.request_stop()
+            self.controller.state.get_next_job_id()
+            self.controller.preview_pool.shutdown(wait=False, cancel_futures=True)
+            self.executor.shutdown(wait=False, cancel_futures=True)
 
     def refresh_input_folder(self):
         folder = self.input_folder_var.get()
-        if not folder: return
-        
-        # EN: Reset compositional offsets to default / CN: 重置构图平移参数为默认值
-        self.v_offset_var.set(0)
-        self.h_offset_var.set(0)
-        self.sync_lr_var.set(True)
-        self.font_offset_px_var.set("0")
-        
-        count = self.controller.scan_folder(folder)
-        all_paths = self.controller.state.get_paths()
-        self._update_batch_width_cache(all_paths, async_mode=False)
-        self.controller.clear_all_configs()
-        
-        # CN: 第一步 - 匹配并加载文件夹的首张图片的动态布局参数到 UI 变量中
-        self.detect_layout_and_load_params(folder)
-        
-        # CN: 第二步 - 刷新缩略图条 (触发 thumbnail click 会自动载入首张图)
-        self.refresh_thumb_strip()
-        self.update_file_count()
-        self.log(f"CN: 已刷新输入文件夹并恢复默认参数，共 {count} 张图片 / EN: Refreshed folder and restored defaults, total {count} images")
-        
-        # CN: 第三步 - 触发全量同步保存，以应用该布局给所有图片
-        self.on_params_changed(sync_all=True)
-
-    def detect_layout_and_load_params(self, folder):
-        try:
-            valid_exts = ('.jpg', '.jpeg', '.png', '.webp', '.tiff')
-            files = [f for f in os.listdir(folder) if f.lower().endswith(valid_exts)]
-            if files:
-                first_img = os.path.join(folder, files[0])
-                if self.controller.state.get_width(first_img) is None:
-                    with Image.open(first_img) as img:
-                        w, h = img.size
-                        self.controller.update_aspect_ratio_cache(first_img, w/h)
-                
-                layout = self.controller.get_layout_from_aspect(first_img)
-                if layout:
-                    self._apply_config_to_ui(layout)
-        except Exception as e:
-            self.log(f"CN: [!] 匹配文件夹全局布局失败: {e}")
-    
-    def select_input_folder(self):
-        folder = filedialog.askdirectory(
-            title="选择输入文件夹 Select Input Folder",
-            initialdir=self.input_folder_var.get() or os.path.expanduser("~")
-        )
-        if folder:
-            self.input_folder_var.set(folder)
-            self.controller.scan_folder(folder)
-            self.controller.clear_all_configs()
-            all_paths = self.controller.state.get_paths()
-            self._update_batch_width_cache(all_paths, async_mode=False)
-            
-            # CN: 匹配首张图片的长宽比布局，并应用到 UI
-            self.detect_layout_and_load_params(folder)
-            
-            self.update_file_count()
-            self.refresh_thumb_strip()
-    
-    def update_file_count(self):
-        folder = self.input_folder_var.get()
-        if not folder or not os.path.exists(folder):
-            text = "未选择文件夹" if self.lang == "zh" else "No folder selected"
-            self.file_count_label.config(text=text, foreground="gray")
+        if not folder:
             return
         try:
-            files = [f for f in os.listdir(folder) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
-            count = len(files)
-            if count > 0:
-                text = f"✓ 找到 {count} 张照片" if self.lang == "zh" else f"✓ Found {count} photos"
-                self.file_count_label.config(text=text, foreground="green")
-            else:
-                text = "⚠ 文件夹中没有图片" if self.lang == "zh" else "⚠ No images in folder"
-                self.file_count_label.config(text=text, foreground="red")
-        except Exception as e:
-            text = f"错误: {e}" if self.lang == "zh" else f"Error: {e}"
-            self.file_count_label.config(text=text, foreground="red")
+            if not os.path.isdir(folder):
+                raise NotADirectoryError(folder)
+            self.controller.scan_folder(folder)
+        except OSError as exc:
+            messagebox.showerror("GT23", str(exc))
+            return
+        self._clear_selection()
+        self.controller.clear_all_configs()
+        self._prepare_images(self.controller.state.get_paths())
+        self.refresh_thumb_strip()
+        self.update_file_count()
+
+    def _clear_selection(self):
+        if self.preview_after_id:
+            self.parent.after_cancel(self.preview_after_id)
+            self.preview_after_id = None
+        self.controller.state.get_next_job_id()
+        self.current_image_path = None
+        self._current_preview_pil = None
+        self._is_loading_preview = False
+        self._preview_error_msg = None
+        self.preview_info_label.config(text="")
+        self.redraw_preview()
+
+    def _prepare_images(self, paths):
+        for path in paths:
+            if not self.controller.get_image_config(path):
+                cfg = dict(self.initial_cfg)
+                cfg.update(self.controller.get_layout_from_aspect(path) or {})
+                self.controller.update_image_config(path, cfg)
+
+    def select_input_folder(self):
+        folder = filedialog.askdirectory(initialdir=self.input_folder_var.get() or os.path.expanduser("~"))
+        if folder:
+            self.input_folder_var.set(folder)
+            self.refresh_input_folder()
+
+    def update_file_count(self):
+        count = len(self.controller.state.get_paths())
+        self.file_count_label.config(text=f"{count} 张照片" if self.lang == "zh" else f"{count} photos")
 
     def on_thumbnail_delete(self, path):
         path_norm = os.path.normcase(os.path.normpath(path))
         self.controller.remove_from_batch(path_norm)
         if getattr(self, 'current_image_path', None) == path:
-            self.current_image_path = None
-            self._current_preview_pil = None
-            self.redraw_preview()
+            self._clear_selection()
         self.refresh_thumb_strip()
         self.update_file_count()
 
@@ -584,7 +547,7 @@ class BorderPanel:
         )
         if paths:
             self.controller.add_to_batch(paths)
-            self._update_batch_width_cache(paths)
+            self._prepare_images(paths)
             self.refresh_thumb_strip()
             self.update_file_count()
 
@@ -597,29 +560,11 @@ class BorderPanel:
         elif all_paths:
             self.on_thumbnail_click(all_paths[0])
 
-    def _update_batch_width_cache(self, paths, async_mode=True):
-        def scan_one(p):
-            try:
-                p_norm = os.path.normcase(os.path.normpath(p))
-                if self.controller.state.get_width(p_norm) is None:
-                    # EN: Protect image open with semaphore (#5)
-                    with self.controller.state.image_limit:
-                        with Image.open(p) as img:
-                            w, h = img.size
-                            self.controller.update_aspect_ratio_cache(p, w/h)
-            except: pass
-
-        if async_mode:
-            for p in paths:
-                self.executor.submit(scan_one, p)
-        else:
-            for p in paths:
-                scan_one(p)
-
     def on_thumbnail_click(self, path):
         if getattr(self, 'current_image_path', None) == path: return
         if getattr(self, 'current_image_path', None):
             self._save_current_to_state(self.current_image_path)
+        self._current_preview_pil = None
         self.current_image_path = path
         self.thumb_strip.set_active(path)
         self._load_state_to_ui(path)
@@ -673,6 +618,7 @@ class BorderPanel:
     def _apply_config_to_ui(self, cfg):
         """EN: Set Tkinter variables from standard Python DTO / CN: 从标准的纯 Python 字典配置中设置 UI 变量"""
         if not cfg: return
+        previous = getattr(self, "_loading_state", False)
         self._loading_state = True
         try:
             def set_val(var, val):
@@ -718,7 +664,7 @@ class BorderPanel:
                     set_val(self.exif_aperture_var, exif.get('Aperture', exif.get('aperture', '')))
                     set_val(self.exif_iso_var, exif.get('ISO', exif.get('iso', '')))
         finally:
-            self._loading_state = False
+            self._loading_state = previous
 
     def _save_current_to_state(self, path):
         if not path: return
@@ -729,7 +675,7 @@ class BorderPanel:
         try:
             cfg = self.controller.load_ui_state(path)
             if not cfg:
-                self.detect_layout_and_load_params(os.path.dirname(path))
+                self._apply_config_to_ui(self.initial_cfg)
             else:
                 self._apply_config_to_ui(cfg)
                 self.on_auto_detect_changed()
@@ -738,71 +684,39 @@ class BorderPanel:
             self.update_preview_for_path(path)
 
     def update_preview_for_path(self, img_path):
-        if getattr(self, 'preview_after_id', None):
+        self.controller.state.get_next_job_id()
+        if self.preview_after_id:
             self.parent.after_cancel(self.preview_after_id)
-        self.preview_after_id = self.parent.after(300, lambda: self._do_render_preview(img_path))
+        self.preview_after_id = self.parent.after(120, self._do_render_preview, img_path)
 
-    def _do_render_preview(self, img_path):
-        try:
-            # EN: CRITICAL - Sync current UI values to state before rendering (#3, #4)
-            # CN: 关键 - 在渲染前先将当前 UI 的数值同步到状态机，确保渲染器能拿到最新参数
-            self._save_current_to_state(img_path)
-            
-            manual_film = None
-            if self.mode_var.get() == "film" and not self.auto_detect_var.get():
-                manual_film = self.film_combo.get().strip()
-                for display_name, keyword in self.film_list:
-                    if manual_film == display_name: manual_film = keyword; break
-            
-            self._is_loading_preview, self._current_preview_pil = True, None
-            self.redraw_preview()
-            
-            # EN: Delegate preview thread and job scheduling to Controller
-            # CN: 将预览线程和任务调度全面委托给控制器
-            self.controller.request_preview(
-                img_path=img_path,
-                is_digital=(self.mode_var.get() == "digital"),
-                is_pure=(self.mode_var.get() == "pure"),
-                manual_film=manual_film,
-                rotation=self.rotation_var.get(),
-                use_branding=self.use_lens_branding_var.get(),
-                success_callback=self._on_preview_success,
-                error_callback=self._on_preview_error
-            )
-        except Exception as e:
-            self.log(f"CN: [!] 无法请求预览: {e}")
+    def _do_render_preview(self, path):
+        self.preview_after_id = None
+        if self.current_image_path != path:
+            return
+        self._is_loading_preview = True
+        self._preview_error_msg = None
+        self.redraw_preview()
+        self.controller.request_preview(path, self.film_list,
+            lambda *args: self.ui.post(self._on_preview_success, *args),
+            lambda *args: self.ui.post(self._on_preview_error, *args))
 
-    def _on_preview_success(self, final_pil, report, job_id):
-        # EN: Thread-safe UI update
-        # CN: 线程安全的 UI 更新
-        img_copy = final_pil.copy()
-        def apply():
-            # EN: Final safety check for job ID alignment
-            # CN: 最终 Job ID 校验，确保界面不闪烁
-            if not self.controller.state.is_job_current(job_id): return
-            self._is_loading_preview, self._current_preview_pil = False, img_copy
-            self._update_preview_info(img_copy.width, img_copy.height)
-            self.redraw_preview()
-            self.log(f"Render: {report['total']*1000:.0f}ms")
-            self._check_font_overflow(report)
-        self.parent.after(0, apply)
+    def _on_preview_success(self, image, report, job):
+        if not self.controller.state.is_job_current(job):
+            return
+        self._is_loading_preview = False
+        self._current_preview_pil = image
+        self._update_preview_info(*image.size)
+        self.redraw_preview()
+        self._check_font_overflow(report)
 
-    def _on_preview_error(self, err_msg, job_id):
-        # EN: Thread-safe UI fallback
-        # CN: 线程安全的 UI 错误降级处理
-        def apply():
-            if not self.controller.state.is_job_current(job_id): return
-            self._is_loading_preview = False
-            try:
-                with Image.open(self.current_image_path) as img:
-                    img = img.convert("RGB")
-                    img.thumbnail((2000, 2000))
-                    self._current_preview_pil = img.copy()
-            except: 
-                self._current_preview_pil = None
-            self._preview_error_msg = f"Preview error: {err_msg}"
-            self.redraw_preview()
-        self.parent.after(0, apply)
+    def _on_preview_error(self, error, job):
+        if not self.controller.state.is_job_current(job):
+            return
+        self._is_loading_preview = False
+        self._current_preview_pil = None
+        self._preview_error_msg = error
+        self.log(error)
+        self.redraw_preview()
 
     def _check_font_overflow(self, report):
         warning_text = self.controller.format_font_overflow_warnings(report, self.lang == "zh")
@@ -850,143 +764,19 @@ class BorderPanel:
             self.log(msg)
     
     def _on_ratio_changed_aesthetic(self, *args):
-        """
-        EN: Apply premium aesthetic defaults based on selected ratio
-        CN: 根据选择的比例应用“高级美学”默认边距
-        """
-        if getattr(self, '_loading_state', False): return
-        
-        # EN: Mark that the ratio changed to trigger offset re-distribution
-        # CN: 标记比例已更改，以触发偏移量的重新分配
-        self._ratio_just_changed = True
-        
-        ratio_str = self.target_ratio_var.get()
-        # EN: Premium margin presets (loaded from Controller)
-        # CN: 高级美学预设值（从控制器加载）
-        presets = self.controller.get_aesthetic_presets()
-        
-        # EN: Extract ratio key (e.g., "4:5 (LRB)" -> "4:5")
-        import re
-        match = re.search(r'(\d+):(\d+)', ratio_str)
-        if match:
-            key = f"{match.group(1)}:{match.group(2)}"
-            if key in presets:
-                p = presets[key]
-                self._loading_state = True # EN: Prevents individual trace triggers / CN: 防止触发单个更新
-                try:
-                    self.left_px_var.set(p["left"])
-                    self.right_px_var.set(p["right"])
-                    self.top_px_var.set(p["top"])
-                    self.bottom_px_var.set(p["bottom"])
-                    if "font" in p: self.font_scale_var.set(str(p["font"]))
-                    if "sub" in p: self.font_sub_px_var.set(str(p["sub"]))
-                finally:
-                    self._loading_state = False
-        else:
-            # EN: Reset to baseline defaults for 'Original' / CN: “原图”模式强制重置回基准默认值
-            is_original = not ratio_str or "Original" in ratio_str or "原图" in ratio_str
-            if is_original:
-                self._loading_state = True
-                try:
-                    self._reset_to_json_layout()
-                    # EN: Zero out offsets / CN: 平移归零
-                    self.v_offset_var.set(0)
-                    self.h_offset_var.set(0)
-                finally:
-                    self._loading_state = False
-        
-        # EN: Final update to preview
-        # CN: 最终触发全量预览更新
-        self.on_params_changed(sync_all=True)
-
-    def _reset_to_json_layout(self):
-        """
-        EN: Dynamically detect and apply the best layout from JSON based on image aspect ratio.
-        CN: 根据图片宽高比，动态从 JSON 中检测并应用最佳布局预设。
-        """
-        if not getattr(self, 'current_image_path', None):
-            # EN: Fallback to baseline if no image / CN: 如果没图片，退回到初始影子值
-            self.left_px_var.set(self._baseline_params.get("left"))
-            self.right_px_var.set(self._baseline_params.get("right"))
-            self.top_px_var.set(self._baseline_params.get("top"))
-            self.bottom_px_var.set(self._baseline_params.get("bottom"))
+        if getattr(self, "_loading_state", False):
             return
+        self.v_offset_var.set(0)
+        self.h_offset_var.set(0)
+        self.on_params_changed()
 
-        layout = self.controller.get_layout_from_aspect(self.current_image_path)
-        if layout:
-            self._apply_config_to_ui(layout)
-
-    def on_params_changed(self, sync_all=False):
-        if getattr(self, '_loading_state', False): return
-        
-        # EN: Proportional Adaptive Logic / CN: 比例锁定联动逻辑
-        ratio_str = self.target_ratio_var.get().split(' (')[0]
-        if getattr(self, 'current_image_path', None):
-            # EN: Detect if sliders or ratio changed / CN: 检测滑块或比例是否变动
-            is_offset = False
-            cur_v = self.v_offset_var.get()
-            cur_h = self.h_offset_var.get()
-            
-            # EN: If sliders moved OR ratio just changed, we enforce the offset distribution
-            # CN: 如果滑块动了，或者比例刚刚发生变化，我们强制执行偏移量分布
-            if cur_v != self._prev_v_offset or cur_h != self._prev_h_offset or getattr(self, '_ratio_just_changed', False):
-                is_offset = True
-                self._prev_v_offset = cur_v
-                self._prev_h_offset = cur_h
-                self._ratio_just_changed = False # Reset flag
-                
-                # EN: Disable sync_lr automatically when moving horizontally
-                if cur_h != 0 and self.sync_lr_var.get():
-                    self.sync_lr_var.set(False)
-
-            # EN: Handle Sync L/R Borders / CN: 处理左右边框同步
-            if self.sync_lr_var.get() and not is_offset:
-                try:
-                    left_val = self.left_px_var.get()
-                    if left_val and self.right_px_var.get() != left_val:
-                        self.right_px_var.set(left_val)
-                except: pass
-
-            self._handle_ratio_locked_sync(ratio_str, is_offset=is_offset)
-
-        # EN: Update shadow state / CN: 更新影子状态
-        self._param_shadow = {
-            "left": self.left_px_var.get(), "right": self.right_px_var.get(),
-            "top": self.top_px_var.get(), "bottom": self.bottom_px_var.get()
-        }
-
-        if getattr(self, 'current_image_path', None):
-            self._save_current_to_state(self.current_image_path)
-            if sync_all:
-                cfg = self.controller.get_image_config(self.current_image_path)
-                for p in self.controller.state.get_paths():
-                    if p != self.current_image_path: self.controller.update_image_config(p, cfg)
-            self.update_preview_for_path(self.current_image_path)
-
-    def _handle_ratio_locked_sync(self, ratio_str, is_offset=False):
-        """
-        EN: Auto-calculate paddings via centralized LayoutCalculator to maintain target ratio.
-        CN: 比例锁定联动逻辑：调用统一解算器自动计算并补齐其余边际。
-        """
-        if not getattr(self, 'current_image_path', None): return
-        
-        cfg = self.controller.resolve_ratio_locked_sync(
-            img_path=self.current_image_path,
-            ratio_str=ratio_str,
-            current_cfg=self._get_config_from_ui(),
-            param_shadow=self._param_shadow,
-            is_offset=is_offset,
-            sync_lr=self.sync_lr_var.get()
-        )
-        if cfg:
-            self._loading_state = True
-            try:
-                self.left_px_var.set(cfg["left_px"])
-                self.right_px_var.set(cfg["right_px"])
-                self.top_px_var.set(cfg["top_px"])
-                self.bottom_px_var.set(cfg["bottom_px"])
-            finally:
-                self._loading_state = False
+    def on_params_changed(self):
+        if getattr(self, "_loading_state", False) or not self.current_image_path:
+            return
+        for var in (self.v_offset_var, self.h_offset_var):
+            var.set(max(-100, min(100, self._get_int_safe(var))))
+        self._save_current_to_state(self.current_image_path)
+        self.update_preview_for_path(self.current_image_path)
 
     def _set_frame_enabled(self, frame, enabled):
         """EN: Recursively set state for all widgets in a frame / CN: 递归设置框架内所有组件的启用状态"""
@@ -1019,8 +809,8 @@ class BorderPanel:
 
     def start_processing(self):
         try:
-            self.on_params_changed(sync_all=True)
-            images = self.thumb_strip.get_all_images()
+            self.on_params_changed()
+            images = self.controller.state.get_paths()
             if not images:
                 msg = "请先添加图片！" if self.lang == "zh" else "Please add images first!"
                 messagebox.showwarning("警告" if self.lang == "zh" else "Warning", msg)
@@ -1046,37 +836,39 @@ class BorderPanel:
         self.progress.config(value=percent)
         self.log(f"[{current}/{total}] {filename}")
 
-    def on_processing_complete(self, result):
+    def _reset_export(self):
         self.progress.pack_forget()
-        self.process_button.config(
-            text="开始处理" if self.lang == "zh" else "Start Processing", bootstyle="primary-solid", state="normal"
-        )
-        if result.get('success'):
-            self.log("\n✓ " + "="*50)
-            self.log("✓ 处理完成！" if self.lang == "zh" else "✓ Processing complete!")
-            self.log(f"✓ 已处理 {result.get('processed', 0)} 张照片")
-            self.log("✓ " + "="*50)
-            title = "完成" if self.lang=="zh" else "Complete"
-            msg = f"处理完成！\n\n已处理 {result.get('processed', 0)} 张照片\n\n是否打开输出文件夹？"
-            if messagebox.askyesno(title, msg):
-                try:
-                    wd = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.getcwd()
-                    of = os.path.join(wd, "photos_out")
-                    if platform.system() == "Windows": os.startfile(of)
-                    elif platform.system() == "Darwin": subprocess.run(["open", of])
-                    else: subprocess.run(["xdg-open", of])
-                except: pass
+        self.process_button.config(state="normal", bootstyle="primary",
+            text="导出全部" if self.lang == "zh" else "Export all")
+
+    def on_processing_complete(self, result):
+        self._reset_export()
+        zh = self.lang == "zh"
+        if result["cancelled"]:
+            title = "已停止" if zh else "Stopped"
+        elif result["success"]:
+            title = "导出完成" if zh else "Export complete"
         else:
-            self.log("\n✗ 处理失败")
-            self.log(f"✗ {result.get('message', 'Unknown error')}")
-            messagebox.showerror("错误", result.get('message', 'Unknown error'))
+            title = "部分或全部失败" if zh else "Export errors"
+        message = f"{result['processed']} / {result['total']}  ·  {result['output_dir']}"
+        self.log(f"{title}  {message}")
+        if not result["success"]:
+            messagebox.showwarning(title, message + "\n" + "\n".join(result["errors"][:4]))
+            return
+        if messagebox.askyesno(title, message + ("\n打开文件夹？" if zh else "\nOpen folder?")):
+            folder = result["output_dir"]
+            try:
+                if platform.system() == "Windows":
+                    os.startfile(folder)
+                else:
+                    subprocess.Popen(["open" if platform.system() == "Darwin" else "xdg-open", folder])
+            except OSError as exc:
+                messagebox.showerror("GT23", str(exc))
 
     def on_processing_error(self, error_msg):
-        self.progress.pack_forget()
-        self.process_button.config(state="normal")
-        self.log(f"\n✗ 发生错误\n{error_msg}")
-        msg = f"处理过程中发生错误：\n\n{error_msg[:200]}...\n\n如需帮助请联系：xjames007@gmail.com"
-        messagebox.showerror("错误", msg)
+        self._reset_export()
+        self.log(error_msg)
+        messagebox.showerror("GT23", error_msg)
 
     def log(self, message):
         self.log_text.config(state="normal")
@@ -1126,7 +918,7 @@ class BorderPanel:
         cfg = self.controller.load_border_preset(name)
         if cfg:
             self._apply_config_to_ui(cfg)
-        self.on_params_changed(sync_all=True)
+        self.on_params_changed()
 
     def on_delete_border_preset(self, name):
         confirm = messagebox.askyesno("Confirm", f"Delete preset '{name}'?" if self.lang == "en" else f"确定删除预设 '{name}'?")

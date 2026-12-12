@@ -76,39 +76,33 @@ class FilmRenderer:
         timings = kwargs.get('timing_results', {})
         t_start = time.perf_counter()
         
-        try:
-            # --- 阶段 0: 图像加载 ---
-            if source_img:
-                img = source_img
-            else:
-                img, load_timings = ImageLoader.load_and_preprocess(img_path, target_long_edge, manual_rotation)
-                timings.update(load_timings)
-            
-            # --- 阶段 1: 数据准备 (上下文) ---
-            ctx = self._prepare_context(img_path, data, theme, rainbow_index)
-            
-            # --- 阶段 2: 基础图层 (画布与主图) ---
-            r_range = kwargs.get('rainbow_range', (0.0, 1.0))
-            canvas, layout_results = self._draw_base_layer(img, ctx, v_offset, h_offset, rainbow_index, r_range)
-            
-            # --- 阶段 3: 排版与文字渲染 ---
-            if not is_pure:
-                if is_sample:
-                    ctx["main_text"] = "SAMPLE SAMPLE"
-                    ctx["sub_text"] = "SAMPLE SAMPLE | SAMPLE | SAMPLE"
-                self._apply_typography(canvas, ctx, layout_results, timings)
-            
-            # --- 阶段 4: 后处理与导出 ---
-            result = self._finalize_output(canvas, ctx, img_path, output_dir, theme, target_long_edge)
-            
-            timings['total'] = time.perf_counter() - t_start
-            return result, timings
+        # --- 阶段 0: 图像加载 ---
+        if source_img:
+            img = source_img
+        else:
+            img, load_timings = ImageLoader.load_and_preprocess(img_path, target_long_edge, manual_rotation)
+            timings.update(load_timings)
 
-        except Exception as e:
-            print(f"CN: [ERR] 渲染程序出错: {e}")
-            import traceback
-            traceback.print_exc()
-            return None, {}
+        # --- 阶段 1: 数据准备 (上下文) ---
+        data["use_lens_branding"] = use_lens_branding
+        ctx = self._prepare_context(img_path, data, theme, rainbow_index)
+
+        # --- 阶段 2: 基础图层 (画布与主图) ---
+        r_range = kwargs.get('rainbow_range', (0.0, 1.0))
+        canvas, layout_results = self._draw_base_layer(img, ctx, v_offset, h_offset, rainbow_index, r_range)
+
+        # --- 阶段 3: 排版与文字渲染 ---
+        if not is_pure:
+            if is_sample:
+                ctx["main_text"] = "SAMPLE SAMPLE"
+                ctx["sub_text"] = "SAMPLE SAMPLE | SAMPLE | SAMPLE"
+            self._apply_typography(canvas, ctx, layout_results, timings)
+
+        # --- 阶段 4: 后处理与导出 ---
+        result = self._finalize_output(canvas, ctx, img_path, output_dir, theme, target_long_edge, output_prefix)
+
+        timings['total'] = time.perf_counter() - t_start
+        return result, timings
 
     def _prepare_context(self, img_path, data, theme, rainbow_index):
         """EN: Step 1 - Data Preparation / CN: 阶段 1 - 数据准备"""
@@ -198,7 +192,7 @@ class FilmRenderer:
             timings=timings
         )
 
-    def _finalize_output(self, canvas, ctx, img_path, output_dir, theme, target_long_edge):
+    def _finalize_output(self, canvas, ctx, img_path, output_dir, theme, target_long_edge, output_prefix):
         """EN: Step 4 - Post-processing & Save / CN: 阶段 4 - 后处理与保存"""
         if theme in ['dark', 'frosted', 'slate_teal']: 
             final_output = canvas.convert('RGBA')
@@ -213,7 +207,7 @@ class FilmRenderer:
             return final_output
             
         if output_dir:
-            save_name = f'GT_{os.path.basename(img_path)}'
+            save_name = f'{output_prefix}GT_{os.path.basename(img_path)}'
             if not save_name.lower().endswith('.jpg'): 
                 save_name = os.path.splitext(save_name)[0] + '.jpg'
             save_path = os.path.join(output_dir, save_name)

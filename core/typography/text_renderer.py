@@ -136,7 +136,7 @@ class TextRenderer:
             if "1050" in str(resolved_sub).upper():
                 draw_text_internal(sub_text, sub_draw_pos, resolved_sub, s_size, s_color, 'text_sub')
             else:
-                sub_segments = LensParser.prepare_segments(data, s_color)
+                sub_segments = LensParser.prepare_segments(data, s_color, data.get("use_lens_branding", True))
                 TypoEngine.draw_mixed_text(draw, sub_draw_pos, sub_segments, resolved_sub, s_size, s_color, timings=timings, key_prefix='text_sub')
 
         except Exception as e:
