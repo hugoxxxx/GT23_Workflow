@@ -20,7 +20,8 @@ class MetadataHandler:
         self.contact_path = self._resolve_config_path(contact_config)
 
         self.layout_db = self._read_config(self.layout_path)
-        self.films_map = self._read_config(self.films_path)
+        from core.film_library import supplement
+        self.films_map = supplement(self._read_config(self.films_path))
         self.contact_layouts = self._read_config(self.contact_path)
 
         # --- [精准重构] 扁平化特征映射表：匹配即所得 ---

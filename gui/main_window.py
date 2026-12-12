@@ -92,7 +92,16 @@ class MainWindow:
         
         # EN: Initialize panels with detected language / CN: 使用检测到的语言初始化面板
         self.border_panel = BorderPanel(self.border_frame, lang=self.lang)
-        self.contact_panel = ContactPanel(self.contact_frame, lang=self.lang)
+        controller = self.border_panel.controller
+        self.contact_panel = ContactPanel(self.contact_frame, lang=self.lang,
+                                          film_provider=controller.load_film_library)
+
+        def refresh_films():
+            for panel in (self.border_panel, self.contact_panel):
+                panel.load_film_library()
+
+        for panel in (self.border_panel, self.contact_panel):
+            panel.film_controls.connect(controller, refresh_films)
         palette.finish_styles(style, root)
         # EN: Apply detected language to panels immediately / CN: 立刻应用系统语言到面板
         self.border_panel.update_language(self.lang)

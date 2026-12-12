@@ -14,7 +14,7 @@ class ExifGroup(ttk.Labelframe):
     CN: 用于手动 EXIF 覆盖的输入框和复选框组
     """
     def __init__(self, parent, lang="en", on_change=None, exif_vars=None, show_vars=None, 
-                 global_sync_var=None, on_save_favorite=None, on_apply_favorite=None):
+                 global_sync_var=None, on_save_favorite=None, on_apply_favorite=None, on_delete_favorite=None):
         """
         Args:
             parent: Parent widget
@@ -35,6 +35,7 @@ class ExifGroup(ttk.Labelframe):
         self.show_vars = show_vars or {}
         self.global_sync_var = global_sync_var
         self.on_save_favorite = on_save_favorite
+        self.on_delete_favorite = on_delete_favorite
         self.on_apply_favorite = on_apply_favorite
         self.fields = {} # EN: Store container references / CN: 存储容器引用
         
@@ -49,17 +50,19 @@ class ExifGroup(ttk.Labelframe):
         fav_container = ttk.Frame(row0)
         fav_container.grid(row=0, column=0, columnspan=2, sticky=EW)
         
-        self.fav_label = ttk.Label(fav_container, text="机型预设" if self.lang == "zh" else "Presets", width=8)
+        self.fav_label = ttk.Label(fav_container, text="拍摄预设" if self.lang == "zh" else "Presets", width=8)
         self.fav_label.pack(side=LEFT, padx=(2, 0))
         
         self.fav_combo = ttk.Combobox(fav_container, state="readonly", width=8)
         self.fav_combo.pack(side=LEFT, padx=5, fill=X, expand=YES)
         self.fav_combo.bind("<<ComboboxSelected>>", self._handle_fav_selected)
         
-        # EN: Use primary blue for consistent action color / CN: 使用 primary 蓝调统一动作色彩
-        self.btn_fav = ttk.Button(fav_container, text="收藏" if self.lang=="zh" else "Fav", 
+        self.btn_fav = ttk.Button(fav_container, text="保存" if self.lang=="zh" else "Save",
                                  command=self._handle_save_fav, bootstyle="dark-outline", padding=(8, 2))
-        self.btn_fav.pack(side=LEFT, padx=(0, 10))
+        self.btn_fav.pack(side=LEFT, padx=(0, 4))
+        self.btn_delete = ttk.Button(fav_container, command=self.on_delete_favorite,
+                                     bootstyle="dark-outline", padding=(8, 2))
+        self.btn_delete.pack(side=LEFT)
 
         # EN: Global Sync Switch (Master) / CN: 全局同步主开关
         if self.global_sync_var:
@@ -117,8 +120,9 @@ class ExifGroup(ttk.Labelframe):
         self.lang = lang
         title = "手动 EXIF 覆盖 (留空则读取原图)" if lang == "zh" else "Manual EXIF Overrides (Leave blank to use file EXIF)"
         self.config(text=title)
-        self.fav_label.config(text="机型预设" if lang == "zh" else "Presets")
-        self.btn_fav.config(text="收藏" if lang == "zh" else "Save")
+        self.fav_label.config(text="拍摄预设" if lang == "zh" else "Presets")
+        self.btn_fav.config(text="保存" if lang == "zh" else "Save")
+        self.btn_delete.config(text="删除" if lang == "zh" else "Delete")
         self.global_sync_check.config(text="全局应用 EXIF" if lang == "zh" else "Use EXIF for all")
         names = {"make":"品牌", "model":"机型", "shutter":"快门", "aperture":"光圈", "iso":"ISO", "lens":"镜头"}
         for key, row in self.fields.items():

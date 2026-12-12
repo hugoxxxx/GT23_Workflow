@@ -11,9 +11,9 @@ from core.io.photos import EXTENSIONS
 import sys
 import platform
 import subprocess
-import json
 import threading
 from gui import palette
+from gui.components.film_controls import FilmControls
 from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -29,7 +29,7 @@ class ContactPanel:
     CN: 底片索引图形界面面板
     """
     
-    def __init__(self, parent, lang="en"):
+    def __init__(self, parent, lang="en", film_provider=None):
         """
         Args:
             parent: Parent widget / 父部件
@@ -38,6 +38,7 @@ class ContactPanel:
         self.parent = parent
         self.ui = Dispatcher(parent)
         self.worker_thread = None
+        self.film_provider = film_provider
         self.film_list = []
         self.lang = lang  # EN: Use provided language / CN: 使用传入的语言
         self.meta = MetadataHandler()  # EN: Initialize metadata handler / CN: 初始化元数据处理器
@@ -150,18 +151,22 @@ class ContactPanel:
         
         self.auto_detect_var = ttk.BooleanVar(value=True)
         auto_detect_text = "自动识别胶片（从EXIF）" if self.lang == "zh" else "Auto Detect from EXIF"
-        self.auto_detect_check = ttk.Checkbutton(self.film_info_frame, text=auto_detect_text, 
+        actions = ttk.Frame(self.film_info_frame)
+        actions.pack(fill=X, pady=(0, 5))
+        self.film_controls = FilmControls(actions, self)
+        self.film_controls.pack(side=RIGHT)
+        self.auto_detect_check = ttk.Checkbutton(actions, text=auto_detect_text,
                        variable=self.auto_detect_var, command=self.on_auto_detect_changed, 
                        bootstyle="round-toggle")
-        self.auto_detect_check.pack(anchor=W, pady=(0, 5))
+        self.auto_detect_check.pack(side=LEFT)
         
         film_row = ttk.Frame(self.film_info_frame)
         film_row.pack(fill=X, pady=5)
         manual_text = "手动选择:" if self.lang == "zh" else "Manual Select:"
-        self.manual_label = ttk.Label(film_row, text=manual_text, width=20)
+        self.manual_label = ttk.Label(film_row, text=manual_text, width=12)
         self.manual_label.pack(side=LEFT)
         
-        self.film_combo = ttk.Combobox(film_row, state="disabled")
+        self.film_combo = ttk.Combobox(film_row, state="disabled", width=10)
         self.film_combo.pack(side=LEFT, fill=X, expand=YES)
         
         # EN: Emulsion number / CN: 乳剂号（可选）
@@ -465,47 +470,19 @@ class ContactPanel:
         self.update_file_count()
     
     def update_film_combo_values(self):
-        """
-        EN: Update film combo box values with current language
-        CN: 使用当前语言更新胶片下拉框选项
-        """
-        if not self.film_list:
-            return
-        
-        placeholder = "-- 请选择胶片 --" if self.lang == "zh" else "-- Select Film --"
-        film_names = [placeholder] + [name for name, _ in self.film_list]
-        current = self.film_combo.current()
-        self.film_combo['values'] = film_names
-        self.film_combo.current(current if current >= 0 else 0)
-    
+        self.film_controls.update_values()
+
     def load_film_library(self):
         """
         EN: Load film library from config
         CN: 从配置文件加载胶片库
         """
-        try:
-            # EN: Use MetadataHandler resolver to locate films.json in dev/onefile/_MEIPASS
-            # CN: 通过 MetadataHandler 的路径解析器定位 films.json（开发/单文件/_MEIPASS 均可）
-            config_path = MetadataHandler._resolve_config_path('films.json')
-            
-            with open(config_path, 'r', encoding='utf-8') as f:
-                films_data = json.load(f)
-            
-            self.film_list = []
-            for brand, films in films_data.items():
-                for film_name in films.keys():
-                    display_name = f"{brand} {film_name}"
-                    self.film_list.append((display_name, film_name))
-            
-            self.film_list.sort()
-            self.update_film_combo_values()
-            
-            msg = f"✓ 已加载 {len(self.film_list)} 种胶片" if self.lang == "zh" else f"✓ Loaded {len(self.film_list)} films"
-            self.log(msg)
-        except Exception as e:
-            msg = f"✗ 胶片库加载失败: {e}" if self.lang == "zh" else f"✗ Film library load failed: {e}"
-            self.log(msg)
-    
+        from core.film_library import choices
+        self.film_list = self.film_provider() if self.film_provider else choices(self.meta.films_map)
+        self.update_film_combo_values()
+        self.log(f"已加载 {len(self.film_list)} 种胶片" if self.lang == "zh" else
+                 f"Loaded {len(self.film_list)} films")
+
     def on_auto_detect_changed(self):
         """
         EN: Handle auto-detect toggle

@@ -10,6 +10,7 @@ import platform
 import subprocess
 import threading
 from gui import palette
+from gui.components.film_controls import FilmControls
 from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -229,17 +230,21 @@ class BorderPanel:
         
         # self.auto_detect_var initialized earlier to prevent trace crash
         auto_detect_text = "自动识别胶片（从EXIF）" if self.lang == "zh" else "Auto Detect from EXIF"
-        self.auto_detect_check = ttk.Checkbutton(self.film_selection_frame, text=auto_detect_text, 
+        actions = ttk.Frame(self.film_selection_frame)
+        actions.pack(fill=X, pady=(0, 5))
+        self.film_controls = FilmControls(actions, self)
+        self.film_controls.pack(side=RIGHT)
+        self.auto_detect_check = ttk.Checkbutton(actions, text=auto_detect_text,
                        variable=self.auto_detect_var, command=self.on_auto_detect_changed, 
                        bootstyle="round-toggle")
-        self.auto_detect_check.pack(anchor=W, pady=(0, 5))
+        self.auto_detect_check.pack(side=LEFT)
         
         film_row = ttk.Frame(self.film_selection_frame)
         film_row.pack(fill=X)
         manual_text = "手动选择:" if self.lang == "zh" else "Manual Select:"
         self.manual_label = ttk.Label(film_row, text=manual_text)
         self.manual_label.pack(side=LEFT, padx=(0, 10))
-        self.film_combo = ttk.Combobox(film_row, state="disabled")
+        self.film_combo = ttk.Combobox(film_row, state="disabled", width=10)
         self.film_combo.pack(side=LEFT, fill=X, expand=YES)
         self.film_combo.bind("<<ComboboxSelected>>", lambda e: self.on_params_changed())
         self.film_combo.bind("<FocusOut>", lambda e: self.on_params_changed())
@@ -301,7 +306,8 @@ class BorderPanel:
                                    show_vars=show_vars,
                                    global_sync_var=self.exif_global_var,
                                    on_save_favorite=self.on_save_metadata_preset,
-                                   on_apply_favorite=self.on_apply_metadata_preset)
+                                   on_apply_favorite=self.on_apply_metadata_preset,
+                                   on_delete_favorite=self.on_delete_metadata_preset)
         self.exif_group.pack(fill=X, pady=(0, 10))
 
         # EN: Process button / CN: 处理按钮 (Pinned to left frame bottom)
@@ -525,15 +531,8 @@ class BorderPanel:
             self.log(self.controller.get_asset_status_msg(len(self.film_list)))
     
     def update_film_combo_values(self):
-        """EN: Update film combo / CN: 更新胶片下拉框选项"""
-        if not self.film_list: return
-        placeholder = "-- 请选择胶片 --" if self.lang == "zh" else "-- Select Film --"
-        film_names = [placeholder] + [name for name, _ in self.film_list]
-        current = self.film_combo.current()
-        self.film_combo['values'] = film_names
-        if current >= 0 or not self.film_combo.get():
-            self.film_combo.current(max(0, current))
-    
+        self.film_controls.update_values()
+
     def load_film_library(self):
         """EN: Load film library via controller / CN: 通过控制器加载胶片库"""
         self.film_list = self.controller.load_film_library()
@@ -685,7 +684,7 @@ class BorderPanel:
             }
         }
 
-    def _apply_config_to_ui(self, cfg):
+    def _apply_config_to_ui(self, cfg, *, apply_preset=False):
         """EN: Set Tkinter variables from standard Python DTO / CN: 从标准的纯 Python 字典配置中设置 UI 变量"""
         if not cfg: return
         previous = getattr(self, "_loading_state", False)
@@ -728,7 +727,7 @@ class BorderPanel:
                 
                 # Check for exif global configuration override
                 is_global = self.exif_global_var.get()
-                if not is_global:
+                if not is_global or apply_preset:
                     set_val(self.exif_make_var, exif.get('Make', exif.get('make', '')))
                     set_val(self.exif_model_var, exif.get('Model', exif.get('model', '')))
                     set_val(self.exif_lens_var, exif.get('Lens', exif.get('lens', '')))
@@ -743,6 +742,7 @@ class BorderPanel:
         self.controller.save_ui_state(path, self._get_config_from_ui())
 
     def _load_state_to_ui(self, path):
+        self.exif_group.fav_combo.set("")
         self._loading_state = True
         try:
             cfg = self.controller.load_ui_state(path)
@@ -812,9 +812,7 @@ class BorderPanel:
         self._set_frame_enabled(self.film_selection_frame, mode == "film")
         self.on_auto_detect_changed()
             
-        # EN: Disable ISO in film mode / CN: 胶片模式下禁用 ISO 覆盖
-        self.exif_group.set_field_state('iso', "normal" if mode == "digital" else "disabled")
-        
+        self.exif_group.set_field_state("iso", "disabled" if mode == "pure" else "normal")
         self.on_params_changed()
     
     def on_auto_detect_changed(self):
@@ -1001,7 +999,11 @@ class BorderPanel:
             cfg = self._get_config_from_ui()
             for key in ("rotation", "exif", "exif_global"):
                 cfg.pop(key, None)
-            self.controller.save_border_preset(name, cfg)
+            try:
+                self.controller.save_border_preset(name, cfg)
+            except OSError as exc:
+                messagebox.showerror("预设 / Presets", str(exc), parent=self.parent)
+                return
             self.refresh_preset_lists()
             self.aesthetic_group.preset_combo.set(name)
 
@@ -1015,24 +1017,56 @@ class BorderPanel:
     def on_delete_border_preset(self, name):
         confirm = messagebox.askyesno("Confirm", f"Delete preset '{name}'?" if self.lang == "en" else f"确定删除预设 '{name}'?")
         if confirm:
-            self.controller.delete_border_preset(name)
+            try:
+                self.controller.delete_border_preset(name)
+            except OSError as exc:
+                messagebox.showerror("预设 / Presets", str(exc), parent=self.parent)
+                return
             self.refresh_preset_lists()
 
     def on_save_metadata_preset(self):
-        title = "收藏机型" if self.lang == "zh" else "Favorite Model"
-        prompt = "请输入保存名称 (如: Leica M6) / Enter favorite name:"
-        name = simpledialog.askstring(title, prompt, parent=self.parent)
-        
-        if name:
+        zh = self.lang == "zh"
+        title = "保存拍摄预设" if zh else "Save shooting preset"
+        prompt = ("保存胶片选择、机型、镜头、曝光参数和显示开关。\n预设名称" if zh else
+                  "Save film, camera, lens, exposure and visibility.\nPreset name")
+        combo = self.exif_group.fav_combo
+        name = simpledialog.askstring(title, prompt, initialvalue=combo.get(), parent=self.parent)
+        if not name or not name.strip():
+            return
+        name = name.strip()
+        if name in self.controller.get_metadata_presets() and not messagebox.askyesno(
+                title, f"覆盖「{name}」？" if zh else f"Replace {name}?", parent=self.parent):
+            return
+        try:
             self.controller.save_metadata_preset(name, self._get_config_from_ui())
-            self.refresh_preset_lists()
-            self.exif_group.fav_combo.set(name)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror(title, str(exc), parent=self.parent)
+            return
+        self.refresh_preset_lists()
+        combo.set(name)
 
     def on_apply_metadata_preset(self, name):
         data = self.controller.load_metadata_preset(name)
         if data:
-            self._apply_config_to_ui({"exif": data})
-        self.on_params_changed()
+            current = self._get_config_from_ui()["exif"]
+            cfg = {**data, "exif": {**current, **data["exif"]}}
+            self._apply_config_to_ui(cfg, apply_preset=True)
+            self.on_mode_changed()
+
+    def on_delete_metadata_preset(self):
+        combo = self.exif_group.fav_combo
+        name = combo.get()
+        zh = self.lang == "zh"
+        if name and messagebox.askyesno("删除预设" if zh else "Delete preset",
+                                        f"删除「{name}」？" if zh else f"Delete {name}?",
+                                        parent=self.parent):
+            try:
+                self.controller.delete_metadata_preset(name)
+            except OSError as exc:
+                messagebox.showerror("预设 / Presets", str(exc), parent=self.parent)
+                return
+            self.refresh_preset_lists()
+            combo.set("")
 
     def _force_int(self, var):
         try:

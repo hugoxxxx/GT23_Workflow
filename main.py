@@ -154,6 +154,11 @@ def main():
             path = os.path.join(folder, "test.jpg")
             Image.new("RGB", (180, 120), "gray").save(path)
             controller = window.border_panel.controller
+            for panel in (window.border_panel, window.contact_panel):
+                names = dict(panel.film_list)
+                if (names.get("CineStill 800T") != "CineStill 800T" or
+                        names.get("HARMAN Phoenix II 200 · 蓝凤凰") != "HARMAN Phoenix II 200"):
+                    raise RuntimeError("胶片库自检失败")
             cfg = {"target_ratio": "4:5", "exif": {"Model": "GT23"}}
             for suffix in EXTENSIONS:
                 sample = os.path.join(folder, "sample" + suffix)

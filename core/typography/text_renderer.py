@@ -76,7 +76,8 @@ class TextRenderer:
                     target_h = ascent + descent
                     
                     if logo_path.lower().endswith(".svg") and cairosvg:
-                        png_data = cairosvg.svg2png(url=logo_path, output_height=target_h * 2)
+                        with open(logo_path, "rb") as svg:
+                            png_data = cairosvg.svg2png(file_obj=svg, output_height=target_h * 2)
                         logo_img = Image.open(io.BytesIO(png_data))
                     else:
                         logo_img = Image.open(logo_path).convert("RGBA")

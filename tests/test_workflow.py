@@ -30,6 +30,69 @@ class WorkflowTests(unittest.TestCase):
         self.ctrl.add_to_batch([str(path)])
         return str(path)
 
+    def test_film_choices_and_exif_aliases(self):
+        meta = self.ctrl.metadata_handler
+        choices = dict(self.ctrl.load_film_library())
+        for alias, expected in (("红凤凰", "HARMAN Phoenix 200"), ("蓝凤凰", "HARMAN Phoenix II 200"),
+                                ("Phoenix II", "HARMAN Phoenix II 200"),
+                                ("CineStill800T", "CineStill 800T"), ("400Dynamic", "CineStill 400D"),
+                                ("CineStill 50D", "CineStill 50D"), ("CineStill BwXX", "CineStill BwXX")):
+            self.assertIn(expected, choices.values())
+            self.assertEqual(meta.match_film(alias), expected)
+        self.assertEqual(meta.match_film("VISION3 50D"), "Vision3 50D")
+        self.assertEqual(choices["HARMAN Phoenix II 200 · 蓝凤凰"], "HARMAN Phoenix II 200")
+
+    def test_preset_save_error_keeps_existing_file(self):
+        c = self.ctrl
+        path = self.root / "presets.json"
+        c.user_settings_path = str(path)
+        c.user_presets = c._load_user_presets()
+        c.save_film("A")
+        original = path.read_bytes()
+        with patch("os.replace", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                c.save_film("B")
+        self.assertEqual(original, path.read_bytes())
+        self.assertNotIn("B", c.user_presets["films"])
+        path.write_bytes(b"{")
+        c.user_presets = c._load_user_presets()
+        with self.assertRaises(OSError):
+            c.save_film("C")
+        self.assertEqual(path.read_bytes(), b"{")
+
+    def test_preset_reload_and_export(self):
+        c = self.ctrl
+        c.user_settings_path = str(self.root / "user_presets.json")
+        c.user_presets = c._load_user_presets()
+        c.save_film("My Film 250")
+        with self.assertRaises(ValueError):
+            c.save_film("my film 250")
+        c.add_metadata_preset("legacy", dict(make="Contax", model="T2", lens="Sonnar"))
+        cfg = dict(mode="film", auto_detect=False, film_combo="My Film 250",
+                   exif=dict(Make="Contax", Model="G2", Lens="Planar", Shutter="1/125",
+                             Aperture="2.8", ISO="250", show_lens=0))
+        c.save_metadata_preset("test", dict(cfg, rotation=90, left_px=156))
+        c.user_presets = c._load_user_presets()
+        self.assertIn(("My Film 250", "My Film 250"), c.load_film_library())
+        self.assertEqual(c.load_metadata_preset("legacy")["exif"]["Lens"], "Sonnar")
+        restored = c.load_metadata_preset("test")
+        self.assertEqual(restored, cfg)
+        with self.assertRaises(ValueError):
+            c.save_metadata_preset("test", {"exif": {"Shutter": "1/0"}})
+        self.output.mkdir()
+        path = self.add("preset.jpg")
+        name, _ = c._render(path, dict(restored, export_edge=2048), self.output, c.load_film_library(), 0, 1, (0, 1))
+        with Image.open(self.output / name) as photo:
+            self.assertEqual(photo.getexif()[272], "G2")
+            tags = photo.getexif().get_ifd(34665)
+            self.assertEqual(tags[42036], "Planar")
+            self.assertEqual(tags[34855], 250)
+        c.delete_film("My Film 250")
+        c.delete_metadata_preset("test")
+        c.user_presets = c._load_user_presets()
+        self.assertNotIn("My Film 250", dict(c.load_film_library()))
+        self.assertIsNone(c.load_metadata_preset("test"))
+
     def test_individual_settings_and_bad_image(self):
         a = self.add("a.jpg")
         bad = self.add("bad.jpg")

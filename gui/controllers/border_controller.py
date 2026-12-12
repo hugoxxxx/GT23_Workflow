@@ -43,6 +43,7 @@ class BorderController:
         self.layout_config = self.load_layout_config()
         
         # User settings for presets (Persistence)
+        self._preset_load_error = None
         self.user_settings_path = os.path.join(config_manager.config_dir, "user_presets.json")
         self.user_presets = self._load_user_presets()
         
@@ -149,6 +150,19 @@ class BorderController:
 
     # --- Processing Logic ---
 
+    @staticmethod
+    def _exposure_value(key, val):
+        from fractions import Fraction
+        try:
+            number = Fraction(str(val))
+            if number <= 0 or (key == "ISO" and (number > 65535 or number.denominator != 1)):
+                raise ValueError
+            if key == "Aperture":
+                val = str(float(number))
+        except (ZeroDivisionError, ValueError, OverflowError) as exc:
+            raise ValueError(f"{key} 数值无效 · {val}") from exc
+        return val
+
     def _render(self, path, cfg, output, film_list, index, count, span):
         """预览与导出共用参数解析，界面只传原始设置。"""
         if cfg.get("_auto_layout"):
@@ -180,15 +194,7 @@ class BorderController:
         for key, val in cfg.get("exif", {}).items():
             if val not in (None, ""):
                 if key in ("Shutter", "Aperture", "ISO"):
-                    from fractions import Fraction
-                    try:
-                        number = Fraction(str(val))
-                        if number <= 0 or (key == "ISO" and (number > 65535 or number.denominator != 1)):
-                            raise ValueError
-                        if key == "Aperture":
-                            val = str(float(number))
-                    except (ZeroDivisionError, ValueError, OverflowError) as exc:
-                        raise ValueError(f"{key} 数值无效 · {val}") from exc
+                    val = self._exposure_value(key, val)
                 data[aliases.get(key, key)] = val
         theme = self.resolve_theme(cfg.get("theme", "light"))
         prefix = f"{index+1:03}_" if theme in ("macaron", "rainbow", "sakura") else ""
@@ -311,18 +317,8 @@ class BorderController:
         return self.metadata_handler.layout_db
 
     def load_film_library(self):
-        """EN: Load film library from config / CN: 从配置文件加载胶片库"""
-        film_list = []
-        try:
-            if hasattr(self.metadata_handler, 'films_map'):
-                for brand, films in self.metadata_handler.films_map.items():
-                    for film_name in films.keys():
-                        display_name = f"[{brand}] {film_name}"
-                        film_list.append((display_name, film_name))
-            film_list.sort()
-        except:
-            pass
-        return film_list
+        from core.film_library import choices
+        return choices(self.metadata_handler.films_map, self.user_presets["films"])
         
     def load_font_library(self):
         """EN: Load fonts from asset directory / CN: 从资源目录加载字体库"""
@@ -354,25 +350,47 @@ class BorderController:
     # --- User Presets Persistence ---
 
     def _load_user_presets(self):
-        default = {"border": {}, "metadata": {}}
+        default = {"border": {}, "metadata": {}, "films": {}}
         if os.path.exists(self.user_settings_path):
             try:
                 with open(self.user_settings_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                     if isinstance(data, dict) and all(isinstance(data.get(k, {}), dict) for k in default):
                         return {**default, **data}
+                    raise ValueError("Invalid preset structure")
             except (ValueError, OSError) as exc:
+                self._preset_load_error = str(exc)
                 self.log(str(exc))
         return default
 
     def _save_user_presets(self):
         try:
+            if self._preset_load_error:
+                raise OSError(f"无法读取原预设，已停止写入 {self.user_settings_path}: {self._preset_load_error}")
             temporary = self.user_settings_path + ".tmp"
             with open(temporary, "w", encoding="utf-8") as f:
                 json.dump(self.user_presets, f, indent=4, ensure_ascii=False)
             os.replace(temporary, self.user_settings_path)
         except Exception as e:
+            self.user_presets = self._load_user_presets()
             self.log(f"CN: [!] 无法保存用户预设: {e}")
+            raise
+
+    def save_film(self, name):
+        name = name.strip()
+        if not name or name.startswith("--") or len(name) > 100 or not name.isprintable():
+            raise ValueError("请输入 1–100 个可见字符 / Invalid film name")
+        if any(name.casefold() in (label.casefold(), stock.casefold())
+               for label, stock in self.load_film_library()):
+            raise ValueError("胶片已存在 / Film already exists")
+        self.user_presets["films"][name] = {}
+        self._save_user_presets()
+
+    def delete_film(self, name):
+        if name in self.user_presets["films"]:
+            del self.user_presets["films"][name]
+            self._save_user_presets()
+
 
     def get_border_presets(self):
         return self.user_presets.get("border", {})
@@ -445,19 +463,28 @@ class BorderController:
         return presets.get(name)
 
     def save_metadata_preset(self, name, cfg):
-        """EN: Save favorite EXIF model preset / CN: 收藏常用机型预设"""
-        exif = cfg.get("exif", {})
-        data = {
-            "make": exif.get("Make", ""),
-            "model": exif.get("Model", ""),
-            "lens": exif.get("Lens", "")
-        }
+        from copy import deepcopy
+        exif = deepcopy(cfg.get("exif", {}))
+        for key in ("Shutter", "Aperture", "ISO"):
+            if exif.get(key):
+                self._exposure_value(key, exif[key])
+        data = {"exif": exif}
+        for key in ("mode", "auto_detect", "film_combo"):
+            if key in cfg:
+                data[key] = cfg[key]
         self.add_metadata_preset(name, data)
 
     def load_metadata_preset(self, name):
-        """EN: Apply favorite EXIF model preset / CN: 应用收藏的常用机型预设"""
-        presets = self.get_metadata_presets()
-        return presets.get(name)
+        data = self.get_metadata_presets().get(name)
+        if not isinstance(data, dict):
+            return None
+        if "exif" in data:
+            if not isinstance(data["exif"], dict):
+                return None
+            return {k: data[k] for k in ("exif", "mode", "auto_detect", "film_combo") if k in data}
+        # Earlier versions saved only the camera and lens, with lowercase keys.
+        return {"exif": {k: data[k.lower()] for k in ("Make", "Model", "Lens")
+                         if k.lower() in data}}
 
     def get_layout_from_aspect(self, img_path):
         """EN: Reset border paddings dynamically matching aspect from layouts.json / CN: 根据 layouts.json 最佳配置动态计算边框"""
