@@ -13,6 +13,7 @@ import platform
 import subprocess
 import json
 import threading
+from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
@@ -53,7 +54,7 @@ class ContactPanel:
         self.main_container.pack(fill=BOTH, expand=YES, padx=10, pady=10)
         
         # EN: Left panel for scrollable settings and pinned bottom button / CN: 固定宽度的左侧容器
-        self.left_panel = ttk.Frame(self.main_container, width=540)
+        self.left_panel = ttk.Frame(self.main_container, width=px(self.parent, 570))
         self.left_panel.pack_propagate(False)
         self.main_container.add(self.left_panel, weight=0)
         
@@ -80,7 +81,7 @@ class ContactPanel:
         self.format_frame.pack(side=LEFT, fill=BOTH, expand=YES, padx=(0, 5))
         
         self.format_var = ttk.StringVar(value="")
-        format_label = ttk.Label(self.format_frame, textvariable=self.format_var, font=("Microsoft YaHei UI", 11, "bold"), foreground="#245D99")
+        format_label = ttk.Label(self.format_frame, textvariable=self.format_var, font=("Microsoft YaHei UI", -px(self.parent, 19), "bold"), foreground="#245D99")
         format_label.pack(side=LEFT, anchor=W, pady=5)
         
         # EN: State flag for half-frame / CN: 半格模式状态标志

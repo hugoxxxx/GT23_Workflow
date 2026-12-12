@@ -10,6 +10,16 @@ from unittest.mock import patch
 from PIL import Image
 
 
+class DisplayTests(unittest.TestCase):
+    def test_resolution_and_windows_scale(self):
+        from gui.display import text_pixels
+        for height, dpi, expected in ((1080, 96, 17), (1080, 120, 20),
+                                      (1440, 96, 21), (1440, 144, 24),
+                                      (2160, 96, 28), (2160, 144, 28), (2160, 192, 32)):
+            with self.subTest(height=height, dpi=dpi):
+                self.assertEqual(text_pixels(height, dpi), expected)
+
+
 @unittest.skipUnless(sys.platform == "win32" or os.environ.get("DISPLAY"), "需要图形环境")
 class GuiTests(unittest.TestCase):
     def test_drag_switch_and_batch(self):
@@ -52,15 +62,16 @@ class GuiTests(unittest.TestCase):
             window.notebook.select(i)
             root.update()
             pane = page.main_container
-            pane.sashpos(0, 430)
+            start = max(430, min(round(root.ui_scale * 390), pane.winfo_width() // 2))
+            pane.sashpos(0, start)
             root.update()
-            pane.event_generate("<ButtonPress-1>", x=431, y=80)
-            for x in range(440, 601, 8):
+            pane.event_generate("<ButtonPress-1>", x=start+1, y=80)
+            for x in range(start+10, start+151, 8):
                 pane.event_generate("<B1-Motion>", x=x, y=80)
                 root.update_idletasks()
-                self.assertEqual(pane.sashpos(0), 430)
-            pane.event_generate("<ButtonRelease-1>", x=581, y=80)
-            self.assertEqual(pane.sashpos(0), 580)
+                self.assertEqual(pane.sashpos(0), start)
+            pane.event_generate("<ButtonRelease-1>", x=start+151, y=80)
+            self.assertEqual(pane.sashpos(0), start+150)
         window.notebook.select(0)
         root.update()
         panel.tabs[2].invoke()

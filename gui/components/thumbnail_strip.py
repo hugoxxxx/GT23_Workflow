@@ -7,6 +7,7 @@ CN: 小红书风格的水平样片导航条，用于图片选择
 """
 
 import os
+from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
@@ -26,13 +27,14 @@ class ThumbnailStrip(ttk.Frame):
         self.on_add = on_add
         self.on_order_changed = on_order_changed
         self.revision = 0
+        self.thumb_size = px(self, 70)
         self.thumbs = {} # path -> photoimage
         self.active_path = None
         self.drag_widget = None # EN: Currently dragging widget / CN: 当前正在拖拽的组件
         self._drag_data = {"x": 0, "y": 0}
         
         # UI Components
-        self.canvas = tk.Canvas(self, height=106, bg=ttk.Style().colors.bg, highlightthickness=0)
+        self.canvas = tk.Canvas(self, height=px(self, 110), bg=ttk.Style().colors.bg, highlightthickness=0)
         self.canvas.pack(side=TOP, fill=X, expand=YES)
         
         self.scrollbar = ttk.Scrollbar(self, orient=HORIZONTAL, command=self.canvas.xview, bootstyle="round")
@@ -87,14 +89,14 @@ class ThumbnailStrip(ttk.Frame):
         frame.pack(side=LEFT)
         
         # EN: Square placeholder for + / CN: 用于 + 的方型占位符
-        btn = ttk.Label(frame, text="+", font=("Segoe UI", 16, "bold"),
+        btn = ttk.Label(frame, text="+", font=("Segoe UI", -px(self, 24), "bold"),
                        width=3, anchor=CENTER, cursor="hand2",
                        foreground="#245D99", padding=4)
         btn.pack()
         btn.bind("<Button-1>", lambda e: self.on_add() if self.on_add else None)
         
         ttk.Label(frame, text="Add" if self.lang == "en" else "添加", 
-                 font=("Segoe UI", 8), foreground="#526477").pack()
+                 font=("Segoe UI", -px(self, 14)), foreground="#526477").pack()
 
     def _create_thumb_widget(self, path, index):
         from PIL import ImageOps, ImageDraw
@@ -113,7 +115,7 @@ class ThumbnailStrip(ttk.Frame):
         
         # EN: Small Delete button at top-right (Hidden by default, hover to show)
         # CN: 右上角的小删除按钮 (默认隐藏，悬停显示)
-        del_btn = ttk.Label(frame, text="×", cursor="hand2", font=("Segoe UI", 12), foreground="#526477")
+        del_btn = ttk.Label(frame, text="×", cursor="hand2", font=("Segoe UI", -px(self, 18)), foreground="#526477")
         # del_btn.place() is called in hover events
         del_btn.bind("<Button-1>", lambda e: self.on_delete(path_norm) if self.on_delete else None)
 
@@ -127,7 +129,7 @@ class ThumbnailStrip(ttk.Frame):
                 with Image.open(path_norm) as img:
                     # EN: Force 1:1 Square Crop (Increased size) / CN: 强制 1:1 方型裁切 (增加尺寸)
                     img.draft("RGB", (180, 180))
-                    img = ImageOps.fit(share_rgb(img), (66, 66), Image.Resampling.LANCZOS)
+                    img = ImageOps.fit(share_rgb(img), (self.thumb_size, self.thumb_size), Image.Resampling.LANCZOS)
                     
                     # EN: Create rounded corners with PIL / CN: 使用 PIL 制作 8px 圆角
                     mask = Image.new('L', img.size, 0)
@@ -236,7 +238,7 @@ class ThumbnailStrip(ttk.Frame):
         # Filename label (shortened)
         fname = os.path.basename(path)
         if len(fname) > 12: fname = fname[:10] + ".."
-        ttk.Label(container, text=fname, font=("Segoe UI", 8), foreground="#526477").pack()
+        ttk.Label(container, text=fname, font=("Segoe UI", -px(self, 14)), foreground="#526477").pack()
 
     def set_active(self, path):
         path_norm = os.path.normcase(os.path.normpath(path))

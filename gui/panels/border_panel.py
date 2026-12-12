@@ -9,6 +9,7 @@ import sys
 import platform
 import subprocess
 import threading
+from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
@@ -126,7 +127,7 @@ class BorderPanel:
         self.main_container.pack(fill=BOTH, expand=YES, padx=4, pady=4)
         
         # EN: Left panel for scrollable settings and pinned bottom button / CN: 固定宽度的左侧容器
-        self.left_panel = ttk.Frame(self.main_container, width=max(390, min(510, round(self.parent.winfo_fpixels("1i") * 3.8))))
+        self.left_panel = ttk.Frame(self.main_container, width=px(self.parent, 488))
         self.left_panel.pack_propagate(False)
         self.main_container.add(self.left_panel, weight=0)
         
@@ -341,7 +342,7 @@ class BorderPanel:
         self.rotation_frame = ttk.Frame(self.right_frame)
         self.rotation_frame.pack(side=BOTTOM, pady=(2, 0))
         
-        icon_font = ("Segoe UI", 14, "bold") if platform.system() == "Windows" else ("Helvetica", 14, "bold")
+        icon_font = ("Segoe UI", -px(self.parent, 22), "bold") if platform.system() == "Windows" else ("Helvetica", 14, "bold")
         primary_color = "#245D99"
         
         self.rotate_left_btn = ttk.Label(self.rotation_frame, text="↺", font=icon_font, foreground=primary_color, cursor="hand2")

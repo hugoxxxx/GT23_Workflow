@@ -1,4 +1,5 @@
 """画幅快捷键、位置控制与照片拖动。"""
+from gui.display import px
 import tkinter as tk
 import ttkbootstrap as ttk
 from PIL import ImageTk
@@ -21,7 +22,7 @@ class Composition(ttk.Frame):
                                      command=panel._on_ratio_changed_aesthetic)
             button.pack(side="left", expand=True, fill="x", padx=2)
             self.mode_buttons.append(button)
-        self.bar = tk.Canvas(self, width=1, height=61, highlightthickness=0)
+        self.bar = tk.Canvas(self, width=1, height=px(self, 68), highlightthickness=0)
         self.bar.pack(fill="x")
         self.bar.bind("<Configure>", self.draw_bar)
         self.bar.bind("<Button-1>", self.choose)
@@ -84,16 +85,16 @@ class Composition(ttk.Frame):
             active = current == name or i == 0 and ":" not in current
             ink = "#245D99" if active else colors.fg
             if name == "↻":
-                c.create_text(x, 28, text=name, fill=ink, font=("Segoe UI", 15))
+                c.create_text(x, px(self, 32), text=name, fill=ink, font=("Segoe UI", -px(self, 23)))
                 continue
             a, b = map(int, name.split(":")) if i else (4, 3)
-            k = 11 / max(a, b)
-            c.create_rectangle(x-a*k, 17-b*k, x+a*k, 17+b*k, outline=ink,
-                               dash=() if i else (3, 2), width=2)
+            k = px(self, 12) / max(a, b)
+            c.create_rectangle(x-a*k, px(self, 18)-b*k, x+a*k, px(self, 18)+b*k, outline=ink,
+                               dash=() if i else (3, 2), width=px(self, 2))
             label = name if i else ("自由" if self.panel.lang == "zh" else "Free")
-            c.create_text(x, 44, text=label, fill=ink, font=("Segoe UI", -13, "bold"))
+            c.create_text(x, px(self, 48), text=label, fill=ink, font=("Segoe UI", -px(self, 15), "bold"))
             if active:
-                c.create_line(x-16, 58, x+16, 58, fill=ink, width=2)
+                c.create_line(x-px(self, 17), px(self, 65), x+px(self, 17), px(self, 65), fill=ink, width=px(self, 2))
 
     def choose(self, event):
         i = int(event.x * (len(self.ratios) + 1) / self.bar.winfo_width())

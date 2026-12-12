@@ -9,6 +9,7 @@ import sys
 import locale
 import platform
 import subprocess
+from gui.display import configure_display, px
 import webbrowser
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -66,16 +67,13 @@ class MainWindow:
         self.lang = detect_system_language()
         
         # EN: Setup menu bar / CN: 设置菜单栏
+        configure_display(root)
         self.setup_menu()
         
         # EN: Configure tab style / CN: 配置标签样式
         style = ttk.Style()
-        from tkinter import font
-        size = max(14, min(19, round(root.winfo_fpixels("1i") / 9)))
-        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
-            font.nametofont(name).configure(size=-size)
-        style.configure("TButton", padding=(10, 6))
-        style.configure("TNotebook.Tab", padding=[18, 7])
+        style.configure("TButton", padding=(px(root, 10), px(root, 6)))
+        style.configure("TNotebook.Tab", padding=[px(root, 18), px(root, 7)])
         style.map("TNotebook.Tab",
                  background=[("selected", "#255D99")],
                  foreground=[("selected", "#FFFFFF")])
@@ -310,7 +308,6 @@ class SettingsDialog(tk.Toplevel):
         self.title("设置 Settings" if lang == "zh" else "Settings")
         
         # EN: Robust default size / CN: 稳健的默认尺寸
-        self.geometry("650x480")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
@@ -319,10 +316,11 @@ class SettingsDialog(tk.Toplevel):
         
         # EN: Center relative to main window / CN: 相对于主窗口居中
         self.update_idletasks()
-        w, h = 650, 480
+        w = max(self.winfo_reqwidth(), px(self, 650))
+        h = max(self.winfo_reqheight(), px(self, 480))
         x = parent.winfo_x() + (parent.winfo_width() - w) // 2
         y = parent.winfo_y() + (parent.winfo_height() - h) // 2
-        self.geometry(f"+{x}+{y}")
+        self.geometry(f"{w}x{h}+{x}+{y}")
 
     def _setup_ui(self):
         container = ttk.Frame(self, padding=30)
@@ -330,7 +328,7 @@ class SettingsDialog(tk.Toplevel):
 
         # --- Section 1: Asset Path ---
         path_label = "自定义资产路径" if self.lang == "zh" else "Custom Asset Path"
-        header_font = ("Microsoft YaHei", 11, "bold") if self.lang == "zh" else ("Segoe UI", 11, "bold")
+        header_font = ("Microsoft YaHei UI", -px(self, 19), "bold")
         ttk.Label(container, text=path_label, font=header_font).pack(anchor=W, pady=(0, 10))
         
         path_frame = ttk.Frame(container)
@@ -344,7 +342,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Button(path_frame, text=browse_btn, command=self._browse_path, width=12, bootstyle="outline-secondary").pack(side=RIGHT)
         
         hint = "注：留空则使用程序默认目录" if self.lang == "zh" else "Note: Leave empty to use default directories."
-        hint_font = ("Microsoft YaHei", 9) if self.lang == "zh" else ("Segoe UI", 9)
+        hint_font = ("Microsoft YaHei UI", -px(self, 15))
         ttk.Label(container, text=hint, font=hint_font, foreground="#888").pack(anchor=W, pady=(5, 0))
 
         # --- Divider ---
@@ -389,7 +387,6 @@ class SyncProgressDialog(tk.Toplevel):
         self.lang = lang
         self.title("正在同步..." if lang == "zh" else "Syncing...")
         
-        self.geometry("480x200")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
@@ -398,16 +395,16 @@ class SyncProgressDialog(tk.Toplevel):
         container.pack(fill=BOTH, expand=YES)
 
         label_text = "正在同步边框资源库，请耐心等待..." if self.lang == "zh" else "Syncing assets, please wait..."
-        ttk.Label(container, text=label_text, justify=CENTER, font=("", 10)).pack(pady=(0, 20))
+        ttk.Label(container, text=label_text, justify=CENTER, font="TkDefaultFont").pack(pady=(0, 20))
         
-        self.progress = ttk.Progressbar(container, mode='indeterminate', length=350, bootstyle="success-striped")
+        self.progress = ttk.Progressbar(container, mode='indeterminate', length=px(self, 350), bootstyle="success-striped")
         self.progress.pack()
         self.progress.start(10)
 
         # Center
         self.update_idletasks()
-        x = parent.winfo_x() + (parent.winfo_width() - 480) // 2
-        y = parent.winfo_y() + (parent.winfo_height() - 200) // 2
+        x = parent.winfo_x() + (parent.winfo_width() - self.winfo_reqwidth()) // 2
+        y = parent.winfo_y() + (parent.winfo_height() - self.winfo_reqheight()) // 2
         self.geometry(f"+{x}+{y}")
 
     def stop(self, success, message):
