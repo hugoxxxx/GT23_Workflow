@@ -99,7 +99,8 @@ class Composition(ttk.Frame):
             label = name if i else ("自由" if self.panel.lang == "zh" else "Free")
             c.create_text(x, px(self, 48), text=label, fill=ink, font=("Segoe UI", -px(self, 15), "bold"))
             if active:
-                c.create_line(x-px(self, 17), px(self, 65), x+px(self, 17), px(self, 65), fill=ink, width=px(self, 2))
+                c.create_line(x-px(self, 17), px(self, 65), x+px(self, 17), px(self, 65),
+                              fill=palette.RATIO_MARK, width=px(self, 3))
 
     def choose(self, event):
         i = int(event.x * (len(self.ratios) + 1) / self.bar.winfo_width())

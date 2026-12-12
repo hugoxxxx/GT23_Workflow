@@ -88,6 +88,9 @@ class GuiTests(unittest.TestCase):
         panel.tabs[0].invoke()
         panel.target_ratio_var.set("4:5")
         wait_for(lambda: panel.composer.axes[1])
+        bar = panel.composer.bar
+        self.assertEqual([bar.itemcget(item, "fill") for item in bar.find_all()
+                          if bar.type(item) == "line"], [palette.RATIO_MARK])
         self.assertTrue(panel.thumb_strip.winfo_ismapped())
         self.assertFalse(panel.composer.axes[0])
         canvas = panel.preview_canvas

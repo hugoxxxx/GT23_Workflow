@@ -2,17 +2,18 @@
 from ttkbootstrap.style import ThemeDefinition
 from gui.display import px
 
-PAPER = "#F7F8F7"
+PAPER = "#F7F5F1"
 FIELD = "#FFFFFF"
 CANVAS = "#DCDCDC"
-INK = "#242D2C"
-MUTED = "#505E5C"
-LINE = "#CDD3D1"
-ACCENT = "#205F57"
-TINT = "#DCECE7"
-HOVER = "#EBF2EF"
-DISABLED = "#707A78"
-SUCCESS = "#336749"
+INK = "#242323"
+MUTED = "#544F49"
+LINE = "#CEC8BD"
+ACCENT = "#292827"
+RATIO_MARK = "#B82C20"
+TINT = "#E1D8C8"
+HOVER = "#F0EBE3"
+DISABLED = "#746F67"
+SUCCESS = "#665D4E"
 DANGER = "#A43836"
 
 
@@ -21,7 +22,7 @@ def install(style, root):
     if name not in style.theme_names():
         style.register_theme(ThemeDefinition(name, dict(
             primary=ACCENT, secondary=MUTED, success=SUCCESS, info=ACCENT,
-            warning="#955719", danger=DANGER, light="#F0F2F1", dark=INK,
+            warning="#955719", danger=DANGER, light="#F1EEE8", dark=INK,
             bg=PAPER, fg=INK, selectbg=ACCENT, selectfg=FIELD,
             border=LINE, inputfg=INK, inputbg=FIELD, active=TINT)))
     style.theme_use(name)
@@ -37,7 +38,7 @@ def finish_styles(style, root):
               lightcolor=[("selected", ACCENT), ("", PAPER)],
               bordercolor=[("selected", ACCENT), ("", LINE)])
     style.configure("TLabelframe.Label", foreground=INK, font="TkHeadingFont")
-    style.configure("TLabelframe", bordercolor="#DDE1DF")
+    style.configure("TLabelframe", bordercolor="#E3DFD7")
     for field in ("TEntry", "TCombobox"):
         style.map(field, foreground=[("disabled", DISABLED)])
     for key in ("primary.Outline.Toolbutton", "dark.Outline.TButton", "primary.Outline.TButton"):
@@ -49,8 +50,8 @@ def finish_styles(style, root):
         style.map(key, background=bg, lightcolor=bg, darkcolor=bg,
                   foreground=[("disabled", DISABLED), ("selected", ACCENT),
                               ("hover", ACCENT), ("", normal)],
-                  bordercolor=[("disabled", "#DFE3E1"), ("focus", ACCENT),
-                               ("selected", ACCENT), ("hover", "#8CAAA3"), ("", LINE)],
+                  bordercolor=[("disabled", "#E5E1DB"), ("focus", ACCENT),
+                               ("selected", ACCENT), ("hover", "#A69983"), ("", LINE)],
                   focuscolor=[("", ACCENT)])
         if key.endswith("Toolbutton"):
             style.configure(key, padding=(px(root, 6), px(root, 5)))
