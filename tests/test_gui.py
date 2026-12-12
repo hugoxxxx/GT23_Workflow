@@ -11,6 +11,22 @@ from PIL import Image
 
 
 class DisplayTests(unittest.TestCase):
+    def test_free_direction_snap(self):
+        from gui.components.free_frame import drag_axis, adjust_margins
+        for scale in (1, 2):
+            threshold = 3*scale
+            self.assertEqual(drag_axis(40*scale, 7*scale, None, threshold), "x")
+            self.assertEqual(drag_axis(-7*scale, -40*scale, None, threshold), "y")
+            self.assertEqual(drag_axis(40*scale, 10*scale, "x", threshold), "x")
+            self.assertIsNone(drag_axis(40*scale, 25*scale, "x", threshold))
+            self.assertEqual(drag_axis(10*scale, 50*scale, "x", threshold, shift=True), "x")
+            self.assertIsNone(drag_axis(7*scale, 7*scale, None, threshold))
+        base = (100, 200, 300, 400)
+        self.assertEqual(adjust_margins(base, "move", 48, -298, 4500, 3, False),
+                         (150, 150, 0, 700))
+        self.assertEqual(adjust_margins(base, "nw", -99, -98, 4500, 3, False),
+                         (200, 200, 400, 400))
+
     def test_resolution_and_windows_scale(self):
         from gui.display import text_pixels
         for height, dpi, expected in ((1080, 96, 17), (1080, 120, 20),
@@ -178,7 +194,7 @@ class GuiTests(unittest.TestCase):
                      and not panel._is_loading_preview and canvas.bbox("photo"))
             return composer.geometry_data
 
-        times = iter(range(1000, 6000, 1000))
+        times = iter(range(1000, 7000, 1000))
 
         def drag(x, y, dx, dy, handle, cancel=False):
             tick = next(times)
@@ -190,11 +206,13 @@ class GuiTests(unittest.TestCase):
             with patch.object(panel, "on_params_changed", wraps=panel.on_params_changed) as redraw:
                 canvas.event_generate("<B1-Motion>", x=x+dx, y=y+dy)
                 self.assertEqual(redraw.call_count, 0)
+                self.assertTrue(canvas.find_withtag("alignment"))
                 values = tuple(int(v.get()) for v in panel.settings_group.margin_fields.values())
                 self.assertEqual(values, composer.free.values)
                 if cancel:
                     composer.free.cancel()
                 canvas.event_generate("<ButtonRelease-1>", x=x+dx, y=y+dy, time=tick+300)
+                self.assertFalse(canvas.find_withtag("alignment"))
                 self.assertEqual(redraw.call_count, 0 if cancel else 1)
             return ready()
 
@@ -207,11 +225,17 @@ class GuiTests(unittest.TestCase):
         self.assertGreater(resized["actual"][2], start["actual"][2])
         l, t, r, bot = canvas.bbox("photo")
         x, y = (l+r)//2, (t+bot)//2
-        moved = drag(x, y, 12, -12, "move")
+        # Deliberate cross-axis drift above the ordinary movement threshold.
+        vertical = drag(x, y, 7, 38, "move")
+        self.assertEqual(vertical["actual"][:2], resized["actual"][:2])
+        self.assertTrue(panel.sync_lr_var.get())
+        horizontal = drag(x, y, 38, -7, "move")
+        self.assertEqual(horizontal["actual"][2:], vertical["actual"][2:])
+        moved = drag(x, y, -10, -12, "move")
         self.assertFalse(panel.sync_lr_var.get())
         self.assertEqual(moved["output"], resized["output"])
-        self.assertGreater(moved["actual"][0], resized["actual"][0])
-        self.assertLess(moved["actual"][2], resized["actual"][2])
+        self.assertLess(moved["actual"][0], horizontal["actual"][0])
+        self.assertLess(moved["actual"][2], horizontal["actual"][2])
         self.assertEqual(drag(r, y, -100, 0, "e", cancel=True)["actual"], moved["actual"])
         zero = drag(r, y, -500, 0, "e")
         self.assertEqual(zero["actual"][1], 0)

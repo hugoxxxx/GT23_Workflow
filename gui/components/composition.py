@@ -147,8 +147,8 @@ class Composition(ttk.Frame):
         if not self.geometry_data:
             text = "预览" if zh else "Preview"
         elif self.free.enabled:
-            text = ("预览   /   拖照片调整位置，拖外框或四角调整边距，双击居中" if zh else
-                    "Drag photo to move · Drag edges to resize · Double-click to center")
+            text = ("预览   /   拖照片或外框 · Shift 锁定方向 · 双击居中" if zh else
+                    "Drag photo or frame · Shift locks direction · Double-click to center")
         elif any(self.axes):
             direction = ("左右" if self.axes[0] else "上下") if zh else ("horizontally" if self.axes[0] else "vertically")
             text = f"预览   /   {direction}拖动照片，双击归零" if zh else f"Drag {direction} · Double-click to reset"
