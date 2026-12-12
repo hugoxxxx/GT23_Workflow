@@ -3,6 +3,7 @@
 # CN: 135 半格画幅渲染器 (18x24mm) - v3.0 (统一底片条旋转架构)
 
 import os
+from core.io.photos import open_photo
 from PIL import Image, ImageDraw, ImageFont
 from .renderer_135 import Renderer135
 
@@ -109,7 +110,7 @@ class Renderer135HF(Renderer135):
             # CN: 居中裁切 - 不进行缩放拉伸
             if img_paths[c]:
                 from PIL import ImageOps
-                with Image.open(img_paths[c]) as img:
+                with open_photo(img_paths[c]) as img:
                     # EN: Force Portrait for the horizontal strip logic (will be rotated later in L-mode)
                     # CN: 在水平条逻辑中强制竖向 (L模式下后续会整体旋转)
                     if img.width > img.height:

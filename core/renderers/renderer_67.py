@@ -3,6 +3,7 @@
 # CN: 6x7 画幅渲染器，带有校准的喷码逻辑
 
 import random
+from core.io.photos import open_photo
 from PIL import Image, ImageDraw
 from .base_renderer import BaseFilmRenderer
 
@@ -174,7 +175,7 @@ class Renderer67(BaseFilmRenderer):
     def _paste_photo(self, canvas, path, x, y, w, h, force_landscape=False):
         # EN: Helper method to paste and resize photo with optional landscape forcing
         # CN: 辅助方法：粘贴并调整照片大小，支持强制横向
-        with Image.open(path) as img:
+        with open_photo(path) as img:
             img_w, img_h = img.size
             if force_landscape and img_h > img_w: img = img.rotate(-90, expand=True)
             img = img.resize((w, h), Image.Resampling.LANCZOS)

@@ -52,7 +52,7 @@ REM Activate environment and run
 echo [*] Starting GUI... / 正在启动 GUI...
 call conda activate gt23
 if errorlevel 1 exit /b 1
-python -c "import piexif, ttkbootstrap, PIL, exifread, fontTools, svgwrite, requests" 2>nul
+python -c "import piexif, ttkbootstrap, pillow_heif, exifread, fontTools, svgwrite, requests; from PIL import AvifImagePlugin, ImageCms" 2>nul
 if errorlevel 1 (
     python -m pip install -r requirements-gui.txt
     if errorlevel 1 exit /b 1

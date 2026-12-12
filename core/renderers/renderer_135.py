@@ -3,6 +3,7 @@
 # CN: 135 画幅渲染器，带有动态喷码和精准定位
 
 import os
+from core.io.photos import open_photo
 from PIL import Image, ImageDraw, ImageFont
 from .base_renderer import BaseFilmRenderer
 # EN: --- [New] Vector rendering dependencies ---
@@ -191,7 +192,7 @@ class Renderer135(BaseFilmRenderer):
     def _paste_photo_auto_rotate(self, canvas, path, x, y, w, h):
         # EN: Helper method to paste and resize photo with auto rotation
         # CN: 辅助方法：粘贴并调整照片大小，自动旋转
-        with Image.open(path) as img:
+        with open_photo(path) as img:
             # EN: If portrait orientation, rotate to landscape
             # CN: 如果是竖向，旋转为横向
             if img.height > img.width:

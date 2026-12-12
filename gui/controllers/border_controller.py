@@ -5,6 +5,7 @@ CN: 边框处理逻辑控制器
 """
 
 import os
+from core.io.photos import EXTENSIONS
 import sys
 import threading
 import json
@@ -61,7 +62,7 @@ class BorderController:
             return 0
             
         self.input_folder = folder_path
-        valid_exts = ('.jpg', '.jpeg', '.png', '.webp', '.tiff')
+        valid_exts = EXTENSIONS
         found_files = []
         for f in os.listdir(folder_path):
             if f.lower().endswith(valid_exts):
@@ -159,6 +160,9 @@ class BorderController:
             if name and not name.startswith("--"):
                 film = dict(film_list).get(name, name)
         data = self.metadata_handler.get_data(path, is_digital_mode=mode == "digital", manual_film=film)
+        edge = cfg.get("export_edge", 4500)
+        data.update(export_edge=edge, quality=cfg.get("quality", 95),
+                    limit_size=cfg.get("limit_size", True), keep_exif=cfg.get("keep_exif", True))
         values = {**self.get_default_layout_paddings(), **cfg}
         fields = {"left": "left_px", "right": "right_px", "top": "top_px",
                   "bottom": "bottom_px", "font_main_scale": "font_scale",
@@ -189,7 +193,7 @@ class BorderController:
         theme = self.resolve_theme(cfg.get("theme", "light"))
         prefix = f"{index+1:03}_" if theme in ("macaron", "rainbow", "sakura") else ""
         image, report = self.renderer.process_image(
-            path, data, output, target_long_edge=4500 if output else 1200,
+            path, data, output, target_long_edge=edge if output else 1200,
             manual_rotation=cfg.get("rotation", 0), theme=theme, is_pure=mode == "pure",
             use_lens_branding=cfg.get("branding", True), rainbow_index=index % 9,
             rainbow_total=count, rainbow_range=span, output_prefix=prefix,
@@ -278,7 +282,7 @@ class BorderController:
     def detect_layout_from_folder(self, folder):
         """EN: Detect best layout match for folder / CN: 为文件夹检测最匹配 of the layout"""
         try:
-            valid_exts = ('.jpg', '.jpeg', '.png', '.webp', '.tiff')
+            valid_exts = EXTENSIONS
             files = [f for f in os.listdir(folder) if f.lower().endswith(valid_exts)]
             if not files: return None
             
@@ -405,10 +409,10 @@ class BorderController:
         """EN: Load UI state DTO from BatchState / CN: 从 BatchState 加载纯数据 DTO"""
         return self.state.get_config(path)
 
-    def request_preview(self, path, film_list, success_callback, error_callback):
+    def request_preview(self, path, film_list, success_callback, error_callback, share=None):
         job = self.state.get_next_job_id()
         paths = self.state.get_paths()
-        cfg = self.state.get_config(path) or {}
+        cfg = {**(self.state.get_config(path) or {}), **(share or {})}
         is_series = self.resolve_theme(cfg.get("theme")) in ("rainbow", "sakura", "macaron")
         configs = self.state.get_all_configs() if is_series else {}
         if self.pending_preview:

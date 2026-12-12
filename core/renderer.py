@@ -80,13 +80,14 @@ class FilmRenderer:
         if source_img:
             img = source_img
         else:
-            img, load_timings = ImageLoader.load_and_preprocess(img_path, target_long_edge, manual_rotation)
+            img, load_timings = ImageLoader.load_and_preprocess(img_path, target_long_edge, manual_rotation, data.get("export_edge", 4500))
             timings.update(load_timings)
 
         # --- 阶段 1: 数据准备 (上下文) ---
         data = dict(data)
         data["_output_photo"] = timings.get("output_photo", img.size) if not output_dir and target_long_edge <= 1200 else img.size
-        data["_shadow"] = 0 if theme in ("dark", "frosted", "slate_teal") else 80
+        edge = max(data["_output_photo"])
+        data["_shadow"] = 0 if theme in ("dark", "frosted", "slate_teal") else 2 * round(40 * edge / 4500)
         data["use_lens_branding"] = use_lens_branding
         ctx = self._prepare_context(img_path, data, theme, rainbow_index)
 
@@ -204,7 +205,7 @@ class FilmRenderer:
         else: 
             final_output = ShadowEngine.apply_pro_shadow(canvas, radius=ctx["shadow"] / 4, shadow_margin=ctx["shadow"])
             
-        if target_long_edge <= 1200 and not output_dir:
+        if not output_dir and target_long_edge <= 1200:
             if final_output.mode == 'RGBA':
                 bg = Image.new('RGB', final_output.size, (0, 0, 0) if theme in ['dark', 'slate_teal'] else (255, 255, 255))
                 bg.paste(final_output, mask=final_output.split()[3])
@@ -216,8 +217,11 @@ class FilmRenderer:
             if not save_name.lower().endswith('.jpg'): 
                 save_name = os.path.splitext(save_name)[0] + '.jpg'
             save_path = os.path.join(output_dir, save_name)
-            exif_bytes = ExifEditor.build_exif_bytes(img_path, ctx['data'])
-            out_name, _ = ImageSaver.flatten_and_save(final_output, save_path, exif_bytes, theme=theme)
+            data = ctx["data"]
+            exif_bytes = ExifEditor.build_exif_bytes(img_path, data) if data.get("keep_exif", True) else b""
+            out_name, _ = ImageSaver.flatten_and_save(
+                final_output, save_path, exif_bytes, theme=theme,
+                quality=data.get("quality", 95), limit=data.get("limit_size", True))
             return out_name
             
         return final_output

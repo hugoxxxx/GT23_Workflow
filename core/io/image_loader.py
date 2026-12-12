@@ -1,7 +1,8 @@
 import time
 import os
 import sys
-from PIL import Image, ImageOps
+from PIL import Image
+from .photos import share_rgb
 
 class ImageLoader:
     """
@@ -10,7 +11,7 @@ class ImageLoader:
     """
     
     @staticmethod
-    def load_and_preprocess(img_path, target_long_edge=4500, manual_rotation=0):
+    def load_and_preprocess(img_path, target_long_edge=4500, manual_rotation=0, export_edge=4500):
         """
         EN: Loads an image, applies EXIF orientation and manual rotation, then resizes.
         CN: 加载图片，处理 EXIF 翻转、手动旋转并进行智能缩放。
@@ -26,12 +27,13 @@ class ImageLoader:
             if manual_rotation % 180:
                 original_w, original_h = original_h, original_w
             long_edge = max(original_w, original_h)
-            ratio = target_long_edge / long_edge
-            timings["output_photo"] = (max(1, round(original_w * 4500 / long_edge)),
-                                       max(1, round(original_h * 4500 / long_edge)))
-            if target_long_edge <= 1200 and source.format == "JPEG":
+            ratio = (target_long_edge or long_edge) / long_edge
+            export_edge = export_edge or long_edge
+            timings["output_photo"] = (max(1, round(original_w * export_edge / long_edge)),
+                                       max(1, round(original_h * export_edge / long_edge)))
+            if target_long_edge and target_long_edge <= 1200 and source.format == "JPEG":
                 source.draft(source.mode, (target_long_edge * 2, target_long_edge * 2))
-            img = ImageOps.exif_transpose(source)
+            img = share_rgb(source)
 
         # 4. EN: Apply manual rotation (0, 90, 180, 270) / CN: 应用手动旋转
         if manual_rotation != 0:
@@ -39,17 +41,13 @@ class ImageLoader:
             # CN: 使用负值以匹配 GUI 的逆时针旋转逻辑
             img = img.rotate(-manual_rotation, expand=True)
             
-        # 5. EN: Standardize to RGB / CN: 统一转为 RGB 模式（丢弃 Alpha 或索引色）
-        if img.mode != "RGB":
-            img = img.convert("RGB")
-            
         timings['load_rotate'] = time.perf_counter() - t_start
         
         # 6. EN: Smart Resize / CN: 智能缩放
         t_resize_start = time.perf_counter()
         size = (max(1, round(original_w * ratio)), max(1, round(original_h * ratio)))
         if img.size != size:
-            img = img.resize(size, Image.Resampling.BILINEAR if target_long_edge <= 1200 else Image.Resampling.LANCZOS)
+            img = img.resize(size, Image.Resampling.BILINEAR if target_long_edge and target_long_edge <= 1200 else Image.Resampling.LANCZOS)
         timings['resize'] = time.perf_counter() - t_resize_start
         
         return img, timings

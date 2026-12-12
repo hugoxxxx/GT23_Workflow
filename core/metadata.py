@@ -3,6 +3,7 @@ import os
 import sys
 import json
 import exifread
+from core.io import photos  # 注册 HEIF 解码器
 from fractions import Fraction
 from PIL import Image
 from utils.config_manager import config_manager
@@ -133,8 +134,22 @@ class MetadataHandler:
 
     def get_data(self, img_path, is_digital_mode=False, manual_film=None):
         """ CN: 核心数据提取逻辑。 [必要修改 2/3] 增加 manual_film 参数默认值，确保 Renderer66/67 等调用不报错。 """
-        with open(img_path, 'rb') as f:
-            tags = exifread.process_file(f, details=False)
+        from io import BytesIO
+        tags = {}
+        try:
+            if str(img_path).lower().endswith((".jpg", ".jpeg", ".tif", ".tiff")):
+                with open(img_path, "rb") as f:
+                    tags = exifread.process_file(f, details=False)
+            else:
+                with Image.open(img_path) as image:
+                    if image.format == "PNG":
+                        image.load()
+                    raw = image.info.get("exif", b"")
+                    if raw:
+                        tags = exifread.process_file(BytesIO(raw.removeprefix(b"Exif\x00\x00")), details=False)
+        except (ValueError, IndexError, KeyError, TypeError, OSError):
+            # 某些扫描件只有像素数据，仍允许后续正常解码。
+            tags = {}
 
         # --- 基础 EXIF 提取逻辑 (完全保留，不改动任何变量名) ---
         make = str(tags.get('Image Make', 'Unknown'))

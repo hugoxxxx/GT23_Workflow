@@ -6,6 +6,7 @@ CN: 底片索引 GUI 面板（tkinter版本）
 """
 
 import os
+from core.io.photos import EXTENSIONS
 import sys
 import platform
 import subprocess
@@ -294,7 +295,7 @@ class ContactPanel:
         CN: 从文件夹中的第一张照片检测画幅
         """
         try:
-            files = [f for f in os.listdir(folder) if f.lower().endswith((".jpg", ".jpeg", ".png"))]
+            files = [f for f in os.listdir(folder) if f.lower().endswith(EXTENSIONS)]
             self.detected_format = ""
             self.format_var.set("—")
             if files:
@@ -373,7 +374,7 @@ class ContactPanel:
             return
         
         try:
-            files = [f for f in os.listdir(folder) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
+            files = [f for f in os.listdir(folder) if f.lower().endswith(EXTENSIONS)]
             count = len(files)
             if count > 0:
                 text = f"✓ 找到 {count} 张照片" if self.lang == "zh" else f"✓ Found {count} photos"
@@ -521,7 +522,7 @@ class ContactPanel:
             messagebox.showwarning(title, msg)
             return
         
-        files = [f for f in os.listdir(input_folder) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
+        files = [f for f in os.listdir(input_folder) if f.lower().endswith(EXTENSIONS)]
         if not files:
             title = "警告" if self.lang == "zh" else "Warning"
             msg = "输入文件夹中没有图片" if self.lang == "zh" else "No images in input folder"

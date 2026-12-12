@@ -148,12 +148,21 @@ def main():
     if "--self-test" in sys.argv:
         app.withdraw()
         from tempfile import TemporaryDirectory
+        from core.io.photos import EXTENSIONS
         from PIL import Image
         with TemporaryDirectory() as folder:
             path = os.path.join(folder, "test.jpg")
             Image.new("RGB", (180, 120), "gray").save(path)
             controller = window.border_panel.controller
             cfg = {"target_ratio": "4:5", "exif": {"Model": "GT23"}}
+            for suffix in EXTENSIONS:
+                sample = os.path.join(folder, "sample" + suffix)
+                Image.new("RGB", (160, 120), "teal").save(sample)
+                result, _ = controller._render(sample, {"export_edge": 0, "keep_exif": False},
+                                               folder, [], 0, 1, (0, 1))
+                with Image.open(os.path.join(folder, result)) as check:
+                    if check.format != "JPEG" or check.getexif() or not check.info.get("icc_profile"):
+                        raise RuntimeError(f"分享导出失败 {suffix}")
             preview, report = controller._render(path, cfg, None, [], 0, 1, (0, 1))
             name, _ = controller._render(path, cfg, folder, [], 0, 1, (0, 1))
             with Image.open(os.path.join(folder, name)) as out:

@@ -23,7 +23,7 @@ datas = [
 
 # EN: Hidden imports (if needed)
 # CN: 隐式导入（如果需要）
-hiddenimports = ["piexif"]
+hiddenimports = ["piexif", "PIL.AvifImagePlugin", "PIL.WebPImagePlugin", "pillow_heif"]
 
 
 # EN: Explicitly include python311.dll to prevent "Failed to load Python DLL"

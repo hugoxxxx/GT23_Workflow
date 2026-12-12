@@ -47,6 +47,13 @@ class GuiTests(unittest.TestCase):
                 time.sleep(.01)
 
         a, b = panel.controller.state.get_paths()
+        panel.tabs[2].invoke()
+        self.assertEqual(panel.share.settings(), dict(export_edge=4500, quality=95,
+                                                     limit_size=True, keep_exif=True))
+        panel.share.edge.current(0)
+        panel.share.edge.event_generate("<<ComboboxSelected>>")
+        panel.share.keep.set(False)
+        panel.tabs[0].invoke()
         panel.target_ratio_var.set("4:5")
         wait_for(lambda: panel.composer.axes[1])
         self.assertTrue(panel.thumb_strip.winfo_ismapped())
@@ -76,4 +83,9 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(len(list(Path("finished").glob("*.jpg"))), 2)
         with Image.open("finished/GT_a.jpg") as result:
             self.assertEqual(result.width * 5, result.height * 4)
+            self.assertLess(result.width, 3000)
+            self.assertFalse(result.getexif())
+        with Image.open("finished/GT_b.jpg") as second:
+            self.assertLess(second.width, 3000)
+            self.assertFalse(second.getexif())
         self.assertFalse(errors)

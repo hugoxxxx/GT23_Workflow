@@ -1,4 +1,5 @@
 from gui.components.dispatch import Dispatcher
+from core.io.photos import share_rgb
 # gui/components/thumbnail_strip.py
 """
 EN: XHS-style horizontal thumbnail strip for image selection
@@ -126,7 +127,7 @@ class ThumbnailStrip(ttk.Frame):
                 with Image.open(path_norm) as img:
                     # EN: Force 1:1 Square Crop (Increased size) / CN: 强制 1:1 方型裁切 (增加尺寸)
                     img.draft("RGB", (180, 180))
-                    img = ImageOps.fit(ImageOps.exif_transpose(img), (66, 66), Image.Resampling.LANCZOS)
+                    img = ImageOps.fit(share_rgb(img), (66, 66), Image.Resampling.LANCZOS)
                     
                     # EN: Create rounded corners with PIL / CN: 使用 PIL 制作 8px 圆角
                     mask = Image.new('L', img.size, 0)

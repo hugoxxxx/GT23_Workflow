@@ -3,6 +3,7 @@
 # CN: 命令行界面核心依赖
 
 # Core dependencies / 核心依赖
+pillow-heif>=1.8.1
 Pillow>=12.0.0          # Image processing / 图像处理
 ExifRead>=3.5.0         # EXIF metadata reading / EXIF元数据读取
 fonttools>=4.60.0       # Font file handling / 字体文件处理

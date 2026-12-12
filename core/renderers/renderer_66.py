@@ -3,6 +3,7 @@
 # CN: 6x6 胶片渲染器，支持精准裁切和溢出处理
 
 import random
+from core.io.photos import open_photo
 from PIL import Image, ImageDraw
 from .base_renderer import BaseFilmRenderer
 
@@ -91,7 +92,7 @@ class Renderer66(BaseFilmRenderer):
                 # EN: If photo exists, render it and related information
                 # CN: 如果有对应的照片，则绘制照片和相关信息
                 if idx < len(img_list):
-                    with Image.open(img_list[idx]) as img:
+                    with open_photo(img_list[idx]) as img:
                         img_w, img_h = img.size
                         scale = frame_box_h / img_h
                         new_w, new_h = int(img_w * scale), int(img_h * scale)

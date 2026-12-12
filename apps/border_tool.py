@@ -1,5 +1,6 @@
 # apps/border_tool.py
 import os
+from core.io.photos import EXTENSIONS
 import sys
 
 # EN: Import from core / CN: 从 core 导入核心模块
@@ -49,7 +50,7 @@ def run_border_tool():
             os.makedirs(output_dir)
 
         # 3. EN: File scanning / CN: 扫描文件
-        images = [f for f in os.listdir(input_dir) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
+        images = [f for f in os.listdir(input_dir) if f.lower().endswith(EXTENSIONS)]
         if not images:
             print(f"EN: [!] No images in folder {input_dir} | CN: [!] 文件夹 {input_dir} 中没有图片。")
             return
@@ -120,7 +121,7 @@ def process_border_batch(input_dir, output_dir, is_digital=False, manual_film=No
             os.makedirs(output_dir)
         
         # EN: File scanning / CN: 扫描文件
-        images = [f for f in os.listdir(input_dir) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
+        images = [f for f in os.listdir(input_dir) if f.lower().endswith(EXTENSIONS)]
         total = len(images)
         
         results = {
@@ -155,7 +156,7 @@ def process_border_batch(input_dir, output_dir, is_digital=False, manual_film=No
                 # EN: Final Rendering / CN: 最终渲染 (PASS manual_rotation and theme)
                 # EN: For rainbow themes, use sequential index and total / CN: 对于彩虹主题，使用序列索引与总量
                 r_index = (idx - 1)
-                r_total = len(img_paths)
+                r_total = total
                 
                 success = renderer.process_image(img_path, data, output_dir, 
                                                 manual_rotation=manual_rotation, 

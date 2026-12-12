@@ -2,6 +2,8 @@
 import os
 from gui.components.dispatch import Dispatcher
 from gui.components.composition import Composition
+from gui.components.share_options import ShareOptions
+from core.io.photos import FILE_PATTERN
 import sys
 import platform
 import subprocess
@@ -200,6 +202,7 @@ class BorderPanel:
         ttk.Entry(out_row, textvariable=self.output_folder_var, state="readonly").pack(side=LEFT, fill=X, expand=YES, padx=(0, 5))
         self.out_browse_btn = ttk.Button(out_row, text=browse_text, command=self.select_output_folder, bootstyle="light-outline")
         self.out_browse_btn.pack(side=RIGHT)
+        self.share = ShareOptions(self.left_frame, self.lang, self.on_params_changed)
 
         # EN: Initialize default output / CN: 初始化默认输出路径
         working_dir = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.getcwd()
@@ -376,7 +379,7 @@ class BorderPanel:
     def _show_section(self):
         sections = ((self.composer, self.aesthetic_group, self.apply_all, self.settings_group),
                     (self.mode_frame, self.film_selection_frame, self.exif_group),
-                    (self.folder_frame, self.out_frame))
+                    (self.folder_frame, self.out_frame, self.share))
         for section in sections:
             for widget in section:
                 widget.pack_forget()
@@ -482,7 +485,7 @@ class BorderPanel:
         
         self._loading_state = True
         self.controller.lang = lang
-        for tab, name in zip(self.tabs, ("构图", "信息", "文件") if lang == "zh" else ("Frame", "Info", "Files")):
+        for tab, name in zip(self.tabs, ("构图", "信息", "文件与导出") if lang == "zh" else ("Frame", "Info", "Files")):
             tab.configure(text=name)
         self.center_button.configure(text="位置归零" if lang == "zh" else "Center")
         self.log_button.configure(text="日志" if lang == "zh" else "Log")
@@ -492,6 +495,7 @@ class BorderPanel:
         self.exif_group.update_language(lang)
         self.thumb_strip.update_language(lang)
         self.composer.update_language()
+        self.share.update_language(lang)
         self._loading_state = False
         self.redraw_preview()
         self.update_film_combo_values()
@@ -595,7 +599,7 @@ class BorderPanel:
 
     def on_thumbnail_add(self):
         paths = filedialog.askopenfilenames(
-            title="Select Images", filetypes=[("Image files", "*.jpg *.jpeg *.png *.webp *.tiff")]
+            title="添加照片" if self.lang == "zh" else "Select images", filetypes=[("Images", FILE_PATTERN)]
         )
         if paths:
             self.controller.add_to_batch(paths)
@@ -751,7 +755,7 @@ class BorderPanel:
         self.redraw_preview()
         self.controller.request_preview(path, self.film_list,
             lambda *args: self.ui.post(self._on_preview_success, *args),
-            lambda *args: self.ui.post(self._on_preview_error, *args))
+            lambda *args: self.ui.post(self._on_preview_error, *args), self.share.settings())
 
     def _on_preview_success(self, image, report, job):
         if not self.controller.state.is_job_current(job):
@@ -886,7 +890,8 @@ class BorderPanel:
                 working_dir = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.getcwd()
                 output_folder = os.path.join(working_dir, "photos_out")
             os.makedirs(output_folder, exist_ok=True)
-            self.controller.start_batch_processing_from_dict(output_folder, self._get_config_from_ui(), self.film_list)
+            settings = {**self._get_config_from_ui(), **self.share.settings()}
+            self.controller.start_batch_processing_from_dict(output_folder, settings, self.film_list)
         except Exception as e:
             import traceback
             self.parent.after(0, lambda msg=traceback.format_exc(): self.on_processing_error(msg))

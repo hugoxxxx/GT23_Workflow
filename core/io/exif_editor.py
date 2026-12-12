@@ -23,7 +23,16 @@ class ExifEditor:
             # EN: Extract raw exif directly without full loading if possible
             # CN: 尽可能直接提取原始 EXIF 字节流作为兜底
             with Image.open(original_path) as test_img:
+                if test_img.format == "PNG":
+                    test_img.load()
                 raw_fallback = test_img.info.get("exif", b"")
+                if test_img.format == "TIFF":
+                    # 不把 TIFF 像素偏移、压缩及条带描述复制到 JPEG。
+                    tags = test_img.getexif()
+                    for tag in list(tags):
+                        if tag not in (270, 271, 272, 305, 306, 315, 33432, 34665, 34853):
+                            del tags[tag]
+                    raw_fallback = tags.tobytes()
         except: 
             pass
 
@@ -41,6 +50,9 @@ class ExifEditor:
         try:
             exif_dict = piexif.load(raw_fallback) if raw_fallback else {"0th": {}, "Exif": {}}
             exif_dict["0th"][piexif.ImageIFD.Orientation] = 1
+            exif_dict["Exif"][piexif.ExifIFD.ColorSpace] = 1
+            for tag in (piexif.ExifIFD.PixelXDimension, piexif.ExifIFD.PixelYDimension):
+                exif_dict["Exif"].pop(tag, None)
             data = {k: v for k, v in data.items() if v not in ("Unknown", "Unknown Lens")}
             # 2. EN: Patch 0th IFD (Make, Model) / CN: 更新 0th IFD (品牌、型号)
             if data.get('Make'):

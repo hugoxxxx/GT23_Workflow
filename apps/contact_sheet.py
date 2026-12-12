@@ -1,6 +1,7 @@
 from core.io.saver import save_jpeg
 # contact_sheet.py
 import os
+from core.io.photos import EXTENSIONS
 import sys
 from core.metadata import MetadataHandler
 from core.renderers.renderer_66 import Renderer66
@@ -31,7 +32,7 @@ class ContactSheetPro:
             
             input_dir = os.path.join(working_dir, "photos_in")
             output_dir = os.path.join(working_dir, "photos_out")
-            img_paths = sorted([os.path.join(input_dir, f) for f in os.listdir(input_dir) if f.lower().endswith(('.jpg', '.jpeg', '.png'))])
+            img_paths = sorted([os.path.join(input_dir, f) for f in os.listdir(input_dir) if f.lower().endswith(EXTENSIONS)])
             if not img_paths: return
 
             # 1. 胶片手动匹配与元数据预提取
@@ -117,7 +118,7 @@ class ContactSheetPro:
                 progress_callback(_t("正在扫描文件...", "Scanning files..."))
             
             # EN: Get image paths / CN: 获取图片路径
-            raw_imgs = [os.path.join(input_dir, f) for f in os.listdir(input_dir) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
+            raw_imgs = [os.path.join(input_dir, f) for f in os.listdir(input_dir) if f.lower().endswith(EXTENSIONS)]
             if not raw_imgs:
                 return {
                     'success': False,
