@@ -2,38 +2,41 @@
 # EN: Renderer for 135 film format with dynamic edge code and precision positioning
 # CN: 135 画幅渲染器，带有动态喷码和精准定位
 
-import os
-from core.io.photos import open_photo
-from PIL import Image, ImageDraw, ImageFont
-from .base_renderer import BaseFilmRenderer
-# EN: --- [New] Vector rendering dependencies ---
-# CN: --- [新增] 矢量渲染依赖 ---
-# EN: We now require cairosvg to be available, no longer providing fallback options.
-# EN: This ensures clean code paths and strict ISO 1007 standard compliance.
-# CN: 我们现在强制要求 cairosvg 可用，不再提供回退选项。
-# CN: 这保证了代码路径的简洁和 ISO 1007 标准的严格执行。
+import io
+from math import ceil
+
 import svgwrite
 from cairosvg import svg2png
-import io
-# EN: --- [END OF NEW IMPORTS] ---
-# CN: --- [新增导入结束] ---
+from PIL import Image, ImageDraw
+
+from core.io.photos import open_photo
+
+from .base_renderer import BaseFilmRenderer
+
 
 class Renderer135(BaseFilmRenderer):
-    """EN: 135 Format - Dynamic EdgeCode & Precision Positioning (v9.2)
-       CN: 135 画幅 - 动态喷码修正版：解决写死字符串问题、数据后背极低位压低、手动输入复用问题。"""
+    """Standard 135 film. Long rolls share one sheet with a cut leader."""
+
+    @staticmethod
+    def long_roll_layout(count: int, width: int, height: int, margin: int, row_gap: int):
+        """Fit seven exposures per strip, plus a blank and a leader on the last strip."""
+        rows = ceil(count / 7)
+        last = count - 7 * (rows - 1)
+        # Reserve two pitches even when the last strip contains six or seven photos.
+        slots = max(7, last + 2)
+        gap = min(row_gap, height // (rows * 6))
+        available = height - 2 * margin - (rows - 1) * gap
+        pitch = min((width - 2 * margin) // slots, available * 38 // (35 * rows))
+        if pitch < 38:
+            raise ValueError("画布不足以清晰显示整卷，请减少照片数 / Too many frames for this canvas")
+        strip_height = int(35 * (pitch / 38))
+        left = (width - slots * pitch) // 2
+        top = (height - rows * strip_height - (rows - 1) * gap) // 2
+        return rows, pitch, left, top, gap
+
     def render(self, canvas, img_list, cfg, meta_handler, user_emulsion, sample_data=None, orientation=None, show_date=True, show_exif=True):
-        # EN: Execute 135 rendering with fixed manual input reuse
-        # CN: 执行 135 渲染，修复复用手动输入的 sample_data
-        print("\n" + "="*65)
-        print("EN: [135 9.5] Fix: Reuse manually input sample_data to avoid subsequent photo matching failure.")
-        print("CN: [135 9.5] 修复：复用手动输入的 sample_data，避免后续图片匹配失败。")
-        print("="*65)
-        
-        # EN: Get layout configuration for 135 format
-        # CN: 获取 135 画幅的版式配置
-        final_cfg = meta_handler.get_contact_layout("135")
-        new_w, new_h = final_cfg.get('canvas_w', 4800), final_cfg.get('canvas_h', 6000)
-        canvas = canvas.resize((new_w, new_h))
+        final_cfg = cfg
+        new_w, new_h = canvas.size
         draw = ImageDraw.Draw(canvas)
         draw.rectangle([0, 0, new_w, new_h], fill=(235, 235, 235))
 
@@ -46,19 +49,29 @@ class Renderer135(BaseFilmRenderer):
         cols, rows = final_cfg.get('cols', 6), final_cfg.get('rows', 6)
         m_x, m_y_t = final_cfg.get('margin_x', 150), final_cfg.get('margin_y_top', 500)
 
-        # EN: Calculate pixel dimensions from physical parameters
-        # CN: 从物理参数计算像素尺寸
-        col_pitch_px = (new_w - 2 * m_x) // cols
-        px_per_mm = (col_pitch_px * (PHOTO_W_MM / (PHOTO_W_MM + GAP_MM))) / PHOTO_W_MM
-        photo_w, photo_h = int(PHOTO_W_MM * px_per_mm), int(PHOTO_H_MM * px_per_mm)
-        gap_w, strip_h, info_h = int(GAP_MM * px_per_mm), int(STRIP_W_MM * px_per_mm), int(INFO_ZONE_MM * px_per_mm)
-        sp_w, sp_h = int(SPROC_W_MM * px_per_mm), int(SPROC_H_MM * px_per_mm)
+        long_roll = len(img_list) > 36
         rg = final_cfg.get('row_gap', 150)
+        if long_roll:
+            cols = 7
+            rows, col_pitch_px, strip_left, m_y_t, rg = self.long_roll_layout(
+                len(img_list), new_w, new_h, m_x, rg
+            )
+        else:
+            col_pitch_px = (new_w - 2 * m_x) // cols
+        px_per_mm = col_pitch_px / (PHOTO_W_MM + GAP_MM)
+        photo_w, photo_h = int(PHOTO_W_MM * px_per_mm), int(PHOTO_H_MM * px_per_mm)
+        gap_w = col_pitch_px - photo_w if long_roll else int(GAP_MM * px_per_mm)
+        strip_h, info_h = int(STRIP_W_MM * px_per_mm), int(INFO_ZONE_MM * px_per_mm)
+        sp_w, sp_h = int(SPROC_W_MM * px_per_mm), int(SPROC_H_MM * px_per_mm)
+        pitch = photo_w + gap_w
+        if long_roll:
+            m_x = strip_left + gap_w // 2
+        else:
+            strip_left = m_x - gap_w // 2
 
-        # EN: Unified reduced edge code font size (1.6mm physical height)
-        # CN: 统一缩小的喷码字号 (1.6mm 物理高度)
         em_font = self.led_font.font_variant(size=int(1.6 * px_per_mm))
-        db_font = self.seg_font.font_variant(size=int(1.6 * px_per_mm))
+        date_font = self.into_dot_font.font_variant(size=int(1.5 * px_per_mm))
+        exif_font = self.seg_font.font_variant(size=int(1.5 * px_per_mm))
 
         # EN: --- [Core modification] Read only once, get standard info ---
         # CN: --- [核心修改点] 只读取一次，获取标准信息 ---
@@ -78,30 +91,27 @@ class Renderer135(BaseFilmRenderer):
         # CN: 遍历每一行进行渲染
         for r in range(rows):
             sy = m_y_t + r * (strip_h + rg)
-            strip_start_x, strip_end_x = m_x - gap_w // 2, m_x + (cols * (photo_w + gap_w)) - gap_w // 2
-            draw.rectangle([strip_start_x, sy, strip_end_x, sy + strip_h], fill=(12, 12, 12))
-            # EN: --- [Core modification] Use high-precision vector sprockets ---
-            # CN: --- [核心修改] 使用高精度矢量齿孔 ---
-            self._draw_iso_sprockets_vector(canvas, strip_start_x, strip_end_x, sy, info_h, strip_h, sp_w, sp_h, px_per_mm, display_code_from_standard)
-            # EN: --- [END OF MODIFICATION] ---
-            # CN: --- [核心修改结束] ---
+            last_strip = long_roll and r == rows - 1
+            count = min(cols, max(0, len(img_list) - r * cols))
+            strip_end = strip_left + (count + 2 if last_strip else cols) * pitch
+            draw.rectangle([strip_left, sy, strip_end - int(long_roll), sy + strip_h - int(long_roll)],
+                           fill=(12, 12, 12))
+            self._draw_iso_sprockets_vector(
+                canvas, strip_left, strip_end, sy, info_h, strip_h, sp_w, sp_h,
+                px_per_mm, display_code_from_standard, leader_pitch=pitch if last_strip else 0
+            )
+            if last_strip:
+                # The unexposed frame is numbered but never counted as a photo.
+                blank_x = strip_left + count * pitch
+                for pos, label in ((0.04, str(len(img_list) + 1)), (0.54, f"{len(img_list)+1}A")):
+                    draw.text((blank_x + pitch * pos, sy + strip_h - int(1.8 * px_per_mm)),
+                              label, font=em_font, fill=cur_color_from_standard)
 
-            # EN: Render each column
-            # CN: 遍历每一列
-            for c in range(cols):
+            for c in range(count):
                 idx = r * cols + c
-                if idx >= len(img_list):
-                    break
-                curr_x, py = m_x + c * (photo_w + gap_w), sy + info_h
-
-                # EN: --- [Core modification] Use pre-read standard info ---
-                # CN: --- [核心修改点] 使用预读取的标准信息 ---
-                # EN: cur_color and display_code both come from first read standard_data
-                # CN: cur_color 和 display_code 都来自第一次读取的 standard_data
+                curr_x, py = m_x + c * pitch, sy + info_h
                 cur_color = cur_color_from_standard
                 display_code = display_code_from_standard
-                # EN: --- [END OF MODIFICATION] ---
-                # CN: --- [核心修改结束] ---
 
                 # EN: Paste photo with auto rotation
                 # CN: 粘贴照片，自动旋转
@@ -119,32 +129,19 @@ class Renderer135(BaseFilmRenderer):
 
                 # EN: Frame number in bottom inter-frame gap
                 # CN: 底部过片间隙帧号
-                gap_center_x = curr_x + photo_w + (gap_w // 2)
-                frame_label = f"{idx + 1}A"
-                fw = draw.textlength(frame_label, font=em_font)
-                # EN: Center vertically in bottom 2mm gap
-                # CN: 底部 2mm 缝隙垂直居中
-                draw.text((gap_center_x - fw//2, sy + strip_h - int(1.8 * px_per_mm)), frame_label, font=em_font, fill=cur_color)
+                label_y = sy + strip_h - int(1.8 * px_per_mm)
+                if long_roll:
+                    frame_x = strip_left + c * pitch
+                    draw.text((frame_x + .04 * pitch, label_y), str(idx + 1), font=em_font, fill=cur_color)
+                    # Leave the centre clear when the camera back prints EXIF there.
+                    offset = .88 if show_exif else .54
+                    draw.text((frame_x + offset * pitch, label_y), f"{idx+1}A", font=em_font, fill=cur_color)
+                else:
+                    label = f"{idx + 1}A"
+                    centre = curr_x + photo_w + gap_w // 2
+                    draw.text((centre - draw.textlength(label, font=em_font) // 2, label_y),
+                              label, font=em_font, fill=cur_color)
 
-                # EN: [Precise definition] Define two variables controlling date and EXIF
-                # CN: [精准定义] 定义两个变量，分别控制日期和 EXIF
-                # EN: date_font for bottom-right of photo, exif_font for black margin outside photo
-                # CN: date_font 用于照片内右下角，exif_font 用于照片外黑边
-                date_font = self.into_dot_font.font_variant(size=int(1.5 * px_per_mm))
-                exif_font = self.seg_font.font_variant(size=int(1.5 * px_per_mm))  # EN: EXIF slightly smaller to fit margin / CN: EXIF 稍微小一点，适合塞进黑边
-
-                # EN: --- [Important] Data back information ---
-                # CN: --- [重要] 数据背信息 ---
-                # EN: Data back may need to display photo-specific info (date, EXIF).
-                # EN: For compatibility and consistency, choose standard_data or individual_data here.
-                # EN: Option 1: All photos show same base info (e.g., unified camera model)
-                # EN: sample_data_for_back = standard_data
-                # EN: Option 2: Each photo shows its own specific EXIF
-                # CN: 数据背可能需要显示每张照片特有的信息（如具体日期、EXIF）。
-                # CN: 为了兼容性和一致性，这里可以选择使用 standard_data 或 individual_data。
-                # CN: 方案一：所有照片显示相同的基础信息（如统一的相机型号，若存在）
-                # CN: sample_data_for_back = standard_data
-                # CN: 方案二：照片显示各自的具体EXIF
                 sample_data_for_back = meta_handler.get_data(img_list[idx])
 
                 # EN: Lowered data back (far bottom-right corner)
@@ -164,30 +161,12 @@ class Renderer135(BaseFilmRenderer):
                     show_exif=show_exif
                 )
 
-        # EN: --- [Final cutoff] Global right-side cleanup ---
-        # CN: --- [最终截断] 全局右侧清理 ---
-        # EN: 135 renderer has fixed dimensions, directly paint background color beyond last photo column to cut off all overflow.
-        # CN: 135 渲染器尺寸固定，直接在照片右边缘外侧刷一层背景色，切掉所有超出的序号。
-        # EN: Calculate theoretical right edge of last photo column (px)
-        # CN: 计算理论上最后一列照片的右边缘 (px)
-        # EN: 135 mode: margin + columns * (photo_w + gap) - last extra gap
-        # CN: 135 模式：起始偏移 + 列数 * (照片宽 + 间隙) - 最后一个多算的间隙
-        max_photo_right = m_x + cols * (photo_w + gap_w) - gap_w
-        # EN: Cutoff point: right edge of last photo + 1mm breathing room
-        # CN: 截断点：最后一张照片右边缘 + 1mm 呼吸位
-        final_cutoff_x = max_photo_right + int(1.0 * px_per_mm)
-        # EN: If cutoff point is within canvas, paint to the bottom
-        # CN: 如果截断点在画布内，直接刷到底
-        if final_cutoff_x < new_w:
-            # EN: draw.rectangle([left, top, right, bottom], fill=background_color)
-            # CN: draw.rectangle([左, 上, 右, 下], fill=背景色)
-            # EN: y1=0, y2=new_h represents painting from canvas top to bottom
-            # CN: y1=0, y2=new_h 代表从画布顶部一直刷到底部
-            draw.rectangle([final_cutoff_x, 0, new_w, new_h], fill=(235, 235, 235))
-
+        if not long_roll:
+            # Preserve the original six-column edge crop without cutting off a long leader.
+            cutoff = m_x + cols * pitch - gap_w + int(px_per_mm)
+            if cutoff < new_w:
+                draw.rectangle((cutoff, 0, new_w, new_h), fill=(235, 235, 235))
         return canvas
-
-    
 
     def _paste_photo_auto_rotate(self, canvas, path, x, y, w, h):
         # EN: Helper method to paste and resize photo with auto rotation
@@ -253,7 +232,7 @@ class Renderer135(BaseFilmRenderer):
             self._draw_single_glowing_text(canvas, exif_str, (pos_e_x, pos_e_y), e_font, color)
 
      
-    def _draw_iso_sprockets_vector(self, canvas, x_start, x_end, sy, info_h, strip_h, sp_w, sp_h, px_per_mm, film_name=""):
+    def _draw_iso_sprockets_vector(self, canvas, x_start, x_end, sy, info_h, strip_h, sp_w, sp_h, px_per_mm, film_name="", *, leader_pitch=0):
         """
         EN: Render high-precision anti-aliased sprockets using SVG + CairoSVG.
         EN: Determine sprocket shape based on film name: custom shape for movie film, rounded rect for others.
@@ -449,6 +428,19 @@ class Renderer135(BaseFilmRenderer):
                 
                 dwg.add(dwg.path(d=path_d, fill='white'))
             current_x += pitch_px
+
+        if leader_pitch:
+            # Cut away the lower half of the last pitch, including its perforations.
+            # Coordinates are relative to the strip, so the cut scales with the film.
+            x, y = strip_width - leader_pitch, strip_h
+            w = leader_pitch
+            cut = (
+                f"M {x},{y} "
+                f"C {x+.20*w},{y} {x+.16*w},{.48*y} {x+.40*w},{.48*y} "
+                f"H {x+.95*w} Q {strip_width},{.48*y} {strip_width},{.43*y} "
+                f"V {y} Z"
+            )
+            dwg.add(dwg.path(d=cut, fill="#ebebeb"))
 
         # EN: --- 2. Render SVG to PNG byte stream ---
         # CN: --- 2. 将 SVG 渲染为 PNG 字节流 ---

@@ -199,6 +199,8 @@ class ContactSheetPro:
             renderer = self.renderers[layout_key]
             grid = self.meta.get_contact_layout(f"645_{orientation}") if layout_key == "645" else cfg
             capacity = {"66": 12, "67": 10, "135HF": 72}.get(layout_key)
+            if layout_key == "135" and len(img_paths) > 36:
+                capacity = len(img_paths)  # Renderer135 fits the whole roll, including the leader.
             if capacity is None:
                 capacity = int(grid["cols"]) * int(grid["rows"])
             if capacity < 1:

@@ -296,6 +296,41 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(image.getexif()[274], 1)
             self.assertEqual(image.getexif()[272], "TestCam")
 
+    def test_135_long_roll_single_sheet(self):
+        sheet = ContactSheetPro()
+        renderer = sheet.renderers["135"]
+        for count in (36, 37, 40, 41, 42, 43, 72):
+            with self.subTest(count=count):
+                for i in range(len(list(self.src.glob("*.jpg"))), count):
+                    Image.new("RGB", (90, 60), (20 + i * 3, 80, 160)).save(self.src / f"{i:03}.jpg")
+                result = sheet.generate(self.src, self.output, emulsion_number="",
+                                        show_date=False, show_exif=False)
+                self.assertTrue(result["success"], result)
+                self.assertEqual(result["frames_count"], count)
+                self.assertEqual(len(result["output_paths"]), 1)
+                with Image.open(result["output_path"]) as image:
+                    self.assertEqual(image.size, (4800, 6000))
+                    if count == 36:
+                        # Original 6 x 6 sheet, last photo at bottom right.
+                        self.assertAlmostEqual(image.getpixel((4250, 4800))[0], 125, delta=6)
+                        continue
+                    rows, pitch, left, top, gap = renderer.long_roll_layout(count, *image.size, 150, 100)
+                    h = int(35 * (pitch / 38))
+                    self.assertEqual(rows, (count + 6) // 7)
+                    for i in range(count):
+                        row, col = divmod(i, 7)
+                        x = left + col * pitch + pitch // 2
+                        y = top + row * (h + gap) + h // 2
+                        self.assertAlmostEqual(image.getpixel((x, y))[0], 20 + 3 * i, delta=6)
+                    last = (count - 1) % 7 + 1
+                    start = left + last * pitch
+                    base = top + (rows - 1) * (h + gap)
+                    self.assertLess(image.getpixel((start + pitch // 2, base + h // 2))[0], 20)
+                    tail = start + pitch + pitch * 3 // 4
+                    self.assertLess(image.getpixel((tail, base + h // 4))[0], 20)
+                    self.assertGreater(image.getpixel((tail, base + h * 3 // 4))[0], 220)
+                    self.assertGreater(image.getpixel((start + 2 * pitch + 20, base + h // 4))[0], 220)
+
     def test_pagination(self):
         for i in range(13):
             self.add(f"{i:02}.jpg", size=(64, 64))
