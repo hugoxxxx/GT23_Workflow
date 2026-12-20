@@ -3,38 +3,72 @@
 # CN: 135 画幅渲染器，带有动态喷码和精准定位
 
 import io
-from math import ceil
+from dataclasses import dataclass
 
 import svgwrite
 from cairosvg import svg2png
 from PIL import Image, ImageDraw
 
-from core.io.photos import open_photo
 
 from .base_renderer import BaseFilmRenderer
+
+
+@dataclass(frozen=True)
+class RollLayout:
+    width: int
+    height: int
+    cols: int
+    rows: int
+    pitch: int
+    left: int
+    top: int
+    gap: int
 
 
 class Renderer135(BaseFilmRenderer):
     """Standard 135 film. Long rolls share one sheet with a cut leader."""
 
     @staticmethod
-    def long_roll_layout(count: int, width: int, height: int, margin: int, row_gap: int):
-        """Fit seven exposures per strip, plus a blank and a leader on the last strip."""
-        rows = ceil(count / 7)
-        last = count - 7 * (rows - 1)
-        # Reserve two pitches even when the last strip contains six or seven photos.
-        slots = max(7, last + 2)
-        gap = min(row_gap, height // (rows * 6))
-        available = height - 2 * margin - (rows - 1) * gap
-        pitch = min((width - 2 * margin) // slots, available * 38 // (35 * rows))
-        if pitch < 38:
-            raise ValueError("画布不足以清晰显示整卷，请减少照片数 / Too many frames for this canvas")
-        strip_height = int(35 * (pitch / 38))
-        left = (width - slots * pitch) // 2
-        top = (height - rows * strip_height - (rows - 1) * gap) // 2
-        return rows, pitch, left, top, gap
+    def long_roll_layout(count: int, cfg: dict) -> RollLayout:
+        """Fit intact 38 mm frame pitches and a two-pitch ending on one print."""
+        if count <= 36:
+            raise ValueError("Long roll layout requires at least 37 photos")
+        short, long = sorted((cfg.get("canvas_w", 4800), cfg.get("canvas_h", 6000)))
+        margin = max(0, cfg.get("margin_x", 150))
+        max_gap = max(0, cfg.get("row_gap", 100))
+        sizes = [(long, short)]
+        if count <= 46:
+            columns = (7 if count <= 40 else 8,)
+        else:
+            sizes.append((short, long))
+            # At least one pixel per mm is needed for the edge lettering.
+            columns = range(7, min(count, (long - 2 * margin) // 38) + 1)
 
-    def render(self, canvas, img_list, cfg, meta_handler, user_emulsion, sample_data=None, orientation=None, show_date=True, show_exif=True):
+        best = None
+        for width, height in sizes:
+            for cols in columns:
+                full, remaining = divmod(count, cols)
+                if not remaining or remaining + 2 > cols:
+                    continue  # Keep the blank frame and curved leader on the final strip.
+                rows = full + 1
+                # Aim for an inter-strip gap of about 1/10 pitch. Expand it toward
+                # the configured limit only when the width already limits photo size.
+                usable = height - 2 * margin
+                pitch = min((width - 2 * margin) // cols,
+                            usable * 380 // (350 * rows + 38 * full))
+                if pitch < 38:
+                    continue
+                strip_h = int(35 * (pitch / 38))
+                gap = min(max_gap, (usable - rows * strip_h) // full)
+                left = (width - cols * pitch) // 2
+                top = (height - rows * strip_h - full * gap) // 2
+                if best is None or pitch > best.pitch:
+                    best = RollLayout(width, height, cols, rows, pitch, left, top, gap)
+        if best is None:
+            raise ValueError("画布不足以清晰显示整卷，请减少照片数 / Too many frames for this canvas")
+        return best
+
+    def render(self, canvas, img_list, cfg, meta_handler, user_emulsion, sample_data=None, orientation=None, show_date=True, show_exif=True, *, layout=None):
         final_cfg = cfg
         new_w, new_h = canvas.size
         draw = ImageDraw.Draw(canvas)
@@ -52,10 +86,11 @@ class Renderer135(BaseFilmRenderer):
         long_roll = len(img_list) > 36
         rg = final_cfg.get('row_gap', 150)
         if long_roll:
-            cols = 7
-            rows, col_pitch_px, strip_left, m_y_t, rg = self.long_roll_layout(
-                len(img_list), new_w, new_h, m_x, rg
-            )
+            layout = layout or self.long_roll_layout(len(img_list), cfg)
+            if canvas.size != (layout.width, layout.height):
+                raise ValueError("135 索引画布尺寸与排版不符 / Incorrect canvas size")
+            cols, rows, col_pitch_px = layout.cols, layout.rows, layout.pitch
+            strip_left, m_y_t, rg = layout.left, layout.top, layout.gap
         else:
             col_pitch_px = (new_w - 2 * m_x) // cols
         px_per_mm = col_pitch_px / (PHOTO_W_MM + GAP_MM)
@@ -171,7 +206,7 @@ class Renderer135(BaseFilmRenderer):
     def _paste_photo_auto_rotate(self, canvas, path, x, y, w, h):
         # EN: Helper method to paste and resize photo with auto rotation
         # CN: 辅助方法：粘贴并调整照片大小，自动旋转
-        with open_photo(path) as img:
+        with self.open_photo(path) as img:
             # EN: If portrait orientation, rotate to landscape
             # CN: 如果是竖向，旋转为横向
             if img.height > img.width:

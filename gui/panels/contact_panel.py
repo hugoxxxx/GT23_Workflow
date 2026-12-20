@@ -8,6 +8,7 @@ CN: 底片索引 GUI 面板（tkinter版本）
 """
 
 import os
+from concurrent.futures import CancelledError
 import platform
 import subprocess
 import sys
@@ -45,6 +46,15 @@ class ContactPanel:
         self.lang = lang  # EN: Use provided language / CN: 使用传入的语言
         self.meta = MetadataHandler()  # EN: Initialize metadata handler / CN: 初始化元数据处理器
         self.setup_ui()
+        self._preview_timer = None
+        self._preview_cancel = threading.Event()
+        self._preview_busy = False
+        self._original_format = ""
+        self.preview_hint = ""
+        self.parent.bind("<Destroy>", self._close_preview, add="+")
+        for variable in (self.orientation_var, self.auto_detect_var, self.film_var,
+                         self.roll_id_var, self.show_date_var, self.show_exif_var, self.sort_var):
+            variable.trace_add("write", self._schedule_preview)
         self.auto_detect_photos_in()
         self.load_film_library()
     
@@ -168,7 +178,8 @@ class ContactPanel:
         self.manual_label = ttk.Label(film_row, text=manual_text, width=12)
         self.manual_label.pack(side=LEFT)
         
-        self.film_combo = ttk.Combobox(film_row, state="disabled", width=10)
+        self.film_var = ttk.StringVar()
+        self.film_combo = ttk.Combobox(film_row, textvariable=self.film_var, state="disabled", width=10)
         self.film_combo.pack(side=LEFT, fill=X, expand=YES)
         
         # EN: Emulsion number / CN: 乳剂号（可选）
@@ -208,7 +219,7 @@ class ContactPanel:
         self.setup_sort_options()
         
         # EN: Generate button / CN: 生成按钮
-        generate_text = "全卷缩略图" if self.lang == "zh" else "Contact Sheet"
+        generate_text = "导出底片索引" if self.lang == "zh" else "Export Contact Sheet"
         self.generate_button = ttk.Button(self.bottom_left_frame, text=generate_text, 
                                          command=self.start_generation, bootstyle="primary", width=30)
         self.generate_button.pack(fill=X, pady=(5, 5))
@@ -224,10 +235,9 @@ class ContactPanel:
         self.sheet = tk.Canvas(self.right_frame, width=1, height=1, highlightthickness=0)
         self.sheet.configure(background=palette.CANVAS)
         self.sheet.pack(fill=BOTH, expand=YES)
-        self.pages = []
+        self.page_count = 0
         self.page_index = 0
         self.sheet_source = None
-        self.sheet_path = None
         self.resize_timer = ResizeTimer(self.sheet, self._redraw_sheet)
         self.sheet.bind("<Configure>", self.resize_timer.schedule)
         self.sheet.bind("<Button-1>", self._next_page)
@@ -236,10 +246,67 @@ class ContactPanel:
         self.log_text = scrolledtext.ScrolledText(self.log_frame, height=4, wrap=tk.WORD, state="disabled")
         self.log_text.pack(fill=BOTH, expand=YES, padx=2, pady=2)
     
+    def _close_preview(self, event):
+        if event.widget == self.parent:
+            self._preview_cancel.set()
+            if self._preview_timer is not None:
+                self.parent.after_cancel(self._preview_timer)
+
     def _next_page(self, event):
-        if self.pages:
-            self.page_index = (self.page_index + 1) % len(self.pages)
-            self._redraw_sheet()
+        if self.page_count > 1:
+            self._schedule_preview(page=(self.page_index + 1) % self.page_count)
+
+    def _schedule_preview(self, *_, page=0):
+        self._preview_cancel.set()
+        if self._preview_timer is not None:
+            self.parent.after_cancel(self._preview_timer)
+            self._preview_timer = None
+        self.sheet_source = self.sheet_image = None
+        self.page_count = 0
+        self.preview_hint = ""
+        if self.input_folder_var.get() and self.detected_format:
+            self.preview_hint = "正在预览…" if self.lang == "zh" else "Preparing preview…"
+            self._preview_timer = self.parent.after(120, self._start_preview, page)
+        self._redraw_sheet()
+
+    def _start_preview(self, page):
+        # Only the latest request waits for a busy decoder. Never queue old edits.
+        if self._preview_busy:
+            self._preview_timer = self.parent.after(35, self._start_preview, page)
+            return
+        self._preview_timer = None
+        params = self._sheet_params()
+        self._preview_cancel = threading.Event()
+        self._preview_busy = True
+        threading.Thread(target=self._preview_worker, daemon=True,
+                         args=(params, page, self._preview_cancel)).start()
+
+    def _preview_worker(self, params, page, cancelled):
+        result, error = None, ""
+        try:
+            from apps.contact_preview import ContactPreview
+            from apps.contact_sheet import ContactSheetPro
+            contact = ContactSheetPro(preview=ContactPreview(page, cancelled))
+            result = contact.generate(output_dir=None, **params)
+        except CancelledError:
+            pass
+        except Exception as exc:
+            error = str(exc)
+        finally:
+            self.ui.post(self._finish_preview, cancelled, result, error)
+
+    def _finish_preview(self, cancelled, result, error):
+        self._preview_busy = False
+        if cancelled.is_set():
+            return
+        self.preview_hint = error
+        if result is not None:
+            self.sheet_source = result["image"]
+            self.page_index = result["page"]
+            self.page_count = result["count"]
+            if result["errors"]:
+                self.log(result["errors"][0])
+        self._redraw_sheet()
 
     def _redraw_sheet(self, event=None):
         from PIL import Image, ImageTk
@@ -248,25 +315,18 @@ class ContactPanel:
         if w < 60 or h < 60:
             return
         c.delete("all")
-        if not self.pages:
-            hint = "生成后在这里查看索引页" if self.lang == "zh" else "Generated sheets appear here"
-            c.create_text(w/2, h/2, text=hint, fill=palette.MUTED)
+        if self.sheet_source is None:
+            hint = self.preview_hint or ("请选择包含照片的文件夹" if self.lang == "zh" else "Choose a folder with photos")
+            c.create_text(w/2, h/2, text=hint, width=w-20, fill=palette.MUTED)
             return
         try:
-            path = self.pages[self.page_index]
-            if self.sheet_path != path:
-                with Image.open(path) as src:
-                    src.draft("RGB", (1800, 1800))
-                    src.thumbnail((2400, 2400))
-                    self.sheet_source = src.copy()
-                self.sheet_path = path
             src = self.sheet_source
             scale = min(1, (w-20)/src.width, (h-45)/src.height)
             size = max(1, round(src.width*scale)), max(1, round(src.height*scale))
             self.sheet_image = ImageTk.PhotoImage(src.resize(size, Image.Resampling.LANCZOS, reducing_gap=2))
             c.create_image(w/2, h/2-14, image=self.sheet_image)
-            text = f"{self.page_index+1} / {len(self.pages)}"
-            if len(self.pages) > 1:
+            text = f"{self.page_index+1} / {self.page_count}"
+            if self.page_count > 1:
                 text += "   ·   点击翻页" if self.lang == "zh" else "   ·   Click for next"
             c.create_text(w/2, h-17, text=text, fill=palette.ACCENT)
         except OSError as exc:
@@ -309,60 +369,46 @@ class ContactPanel:
             self.log(str(exc))
 
     def detect_and_set_format(self, folder):
-        """
-        EN: Detect format from first image in folder
-        CN: 从文件夹中的第一张照片检测画幅
-        """
+        self._original_format = ""
         try:
-            files = [f for f in os.listdir(folder) if f.lower().endswith(EXTENSIONS)]
-            self.detected_format = ""
-            self.format_var.set("—")
+            files = sorted(os.path.join(folder, f) for f in os.listdir(folder)
+                           if f.lower().endswith(EXTENSIONS))
             if files:
-                detected_format = self.meta.detect_batch_layout([os.path.join(folder, f) for f in sorted(files)])
-                if detected_format:
-                    self.detected_format = detected_format
-                    # EN: Display only format code / CN: 只显示画幅代码
-                    self.format_var.set({"135_6x9":"135", "645_6x8_43":"645", "6x7_4x5":"6×7", "6x6":"6×6"}.get(detected_format, detected_format))
-                    
-                    # EN: Show/hide orientation frame based on format / CN: 根据画幅显示/隐藏方向选择
-                    if detected_format in ["645_6x8_43", "135HF"]:
-                        self.orientation_frame.pack(side=LEFT, fill=BOTH, expand=YES, padx=(5, 0), after=self.format_frame)
-                    else:
-                        self.orientation_frame.pack_forget()
-                    
-                    # EN: Set half-frame state / CN: 设置半格状态
-                    if detected_format == "135HF":
-                        self.half_frame_var.set(True)
-                    else:
-                        self.half_frame_var.set(False)
+                self._original_format = self.meta.detect_batch_layout(files)
         except (OSError, ValueError) as exc:
-            self.detected_format = ""
-            self.format_var.set("—")
             self.log(str(exc))
+        self._set_format(self._original_format)
+
+    def _set_format(self, fmt):
+        self.detected_format = fmt
+        labels = {"135_6x9": "135", "645_6x8_43": "645", "6x7_4x5": "6×7", "6x6": "6×6"}
+        self.format_var.set(labels.get(fmt, fmt or "—"))
+        self.half_frame_var.set(fmt == "135HF")
+        if fmt in ("645_6x8_43", "135HF"):
+            self.orientation_frame.pack(side=LEFT, fill=BOTH, expand=YES, padx=(5, 0), after=self.format_frame)
+        else:
+            self.orientation_frame.pack_forget()
+        self._schedule_preview()
 
     def on_hf_toggle(self):
-        """EN: Handle Half-Frame toggle / CN: 处理半格模式开关切换"""
-        is_on = self.half_frame_var.get()
-        if is_on:
-            self.detected_format = "135HF"
-            self.format_var.set("135HF")
-            self.orientation_frame.pack(side=LEFT, fill=BOTH, expand=YES, padx=(5, 0), after=self.format_frame)
-            msg = "已开启半格模式 (135HF)" if self.lang == "zh" else "Half-Frame Mode (135HF) ON"
-        else:
-            # EN: Revert to 135_6x9 or detect again / CN: 切回 135_6x9 或重新检测
-            self.detected_format = "135_6x9"
-            self.format_var.set("135")
-            self.orientation_frame.pack_forget()
-            msg = "已关闭半格模式 / Standard 135 Mode" if self.lang == "zh" else "Half-Frame Mode OFF"
-        self.log(f"✓ {msg}")
-    
+        fmt = self._original_format
+        if self.half_frame_var.get():
+            fmt = "135HF"
+        elif fmt == "135HF":
+            fmt = "135_6x9"
+        self._set_format(fmt)
+        label = "画幅" if self.lang == "zh" else "Format"
+        self.log(f"✓ {label} · {self.format_var.get()}")
+
     def refresh_format(self):
         """
         EN: Manually refresh format detection and file count from current input folder
         CN: 手动刷新当前输入文件夹的画幅检测和文件数量
         """
         folder = self.input_folder_var.get()
-        if not folder or not os.path.exists(folder):
+        if not folder or not os.path.isdir(folder):
+            self._original_format = ""
+            self._set_format("")
             msg = "请先选择输入文件夹" if self.lang == "zh" else "Please select input folder first"
             messagebox.showwarning("警告" if self.lang == "zh" else "Warning", msg)
             return
@@ -432,7 +478,7 @@ class ContactPanel:
             self.hf_button.config(text="半格模式")
             self.sort_label.config(text="图片排序:")
             self.setup_sort_options()
-            self.generate_button.config(text="全卷缩略图")
+            self.generate_button.config(text="导出底片索引")
             self.log_frame.config(text="生成日志")
             self.update_film_combo_values()
         else:
@@ -454,7 +500,7 @@ class ContactPanel:
             self.hf_button.config(text="Half-Frame")
             self.sort_label.config(text="Image Sort:")
             self.setup_sort_options()
-            self.generate_button.config(text="Generate Contact Sheet")
+            self.generate_button.config(text="Export Contact Sheet")
             self.log_frame.config(text="Generation Log")
             self.update_film_combo_values()
         
@@ -493,6 +539,20 @@ class ContactPanel:
         else:
             self.film_combo.config(state="normal")  # EN: Allow user input / CN: 允许用户输入
     
+    def _sheet_params(self):
+        """Snapshot the same settings on the Tk thread for preview and export."""
+        film = self.film_var.get().strip()
+        manual = None
+        if not self.auto_detect_var.get() and film and not film.startswith("--"):
+            manual = dict(self.film_list).get(film, film)
+        sort = self.sort_combo.current()
+        return dict(input_dir=self.input_folder_var.get(), format=self.detected_format,
+                    manual_film=manual, emulsion_number=self.roll_id_var.get().strip(),
+                    orientation=self.orientation_var.get() if self.detected_format in ("645_6x8_43", "135HF") else None,
+                    show_date=self.show_date_var.get(), show_exif=self.show_exif_var.get(),
+                    sort_method="date" if sort in (2, 3) else "name", reverse=sort in (1, 3),
+                    lang=self.lang)
+
     def start_generation(self):
         """
         EN: Start contact sheet generation with thread safety check
@@ -524,23 +584,13 @@ class ContactPanel:
             messagebox.showwarning(title, msg)
             return
         
-        # EN: Get manual film / CN: 获取手动胶片
-        manual_film = None
-        if not self.auto_detect_var.get():
-            # EN: Get either selected or manually typed film name / CN: 获取选中或手动输入的胶片名
-            film_input = self.film_combo.get().strip()
-            if not film_input or film_input.startswith("--"):
-                title = "警告" if self.lang == "zh" else "Warning"
-                msg = "请选择或输入胶片类型" if self.lang == "zh" else "Please select or enter film type"
-                messagebox.showwarning(title, msg)
-                return
-            # EN: If it's from the list, extract the keyword / CN: 如果是列表中的，提取关键字
-            manual_film = film_input
-            for display_name, keyword in self.film_list:
-                if film_input == display_name:
-                    manual_film = keyword
-                    break
-        
+        params = self._sheet_params()
+        if not self.auto_detect_var.get() and not params["manual_film"]:
+            title = "警告" if self.lang == "zh" else "Warning"
+            msg = "请选择或输入胶片类型" if self.lang == "zh" else "Please select or enter film type"
+            messagebox.showwarning(title, msg)
+            return
+
         # EN: Setup output / CN: 设置输出
         if getattr(sys, 'frozen', False):
             working_dir = os.path.dirname(sys.executable)
@@ -557,46 +607,8 @@ class ContactPanel:
         self.progress.start(10)
         self.generate_button.config(state="disabled")
         
-        # EN: Collect parameters / CN: 收集参数
-        # EN: Use detected format instead of ComboBox / CN: 使用检测到的画幅而非下拉框
-        selected_format = self.detected_format
-        
-        # EN: Manual override: If Half-Frame is checked and format is 135, upgrade to 135HF
-        if self.half_frame_var.get() and selected_format == "135_6x9":
-            selected_format = "135HF"
-        # EN: If already detected as 135HF, keep it
-        elif self.half_frame_var.get() and not selected_format:
-            selected_format = "135HF"
-        elif not self.half_frame_var.get() and selected_format == "135HF":
-            selected_format = "135_6x9"
+        params["output_dir"] = output_folder
 
-        orientation = self.orientation_var.get() if selected_format in ["645_6x8_43", "135HF"] else None
-        
-        # EN: Map sort selection to parameters / CN: 将排序选择映射为参数
-        sort_text = self.sort_var.get()
-        sort_method = "name"
-        reverse = False
-        
-        if self.lang == "zh":
-            if "降序" in sort_text or "新 → 旧" in sort_text: reverse = True
-            if "时间" in sort_text: sort_method = "date"
-        else:
-            if "Descending" in sort_text or "New to Old" in sort_text: reverse = True
-            if "Date" in sort_text: sort_method = "date"
-
-        params = {
-            'format': selected_format,
-            'manual_film': manual_film,
-            'emulsion_number': self.roll_id_var.get().strip() or "",  # EN: Use empty string instead of None / CN: 使用空字符串而非None
-            'orientation': orientation,  # EN: Add orientation parameter / CN: 添加方向参数
-            'show_date': self.show_date_var.get(),
-            'show_exif': self.show_exif_var.get(),
-            'sort_method': sort_method,
-            'reverse': reverse,
-            'input_folder': input_folder,
-            'output_folder': output_folder
-        }
-        
         # EN: Start worker thread / CN: 启动工作线程
         self.worker_thread = threading.Thread(
             target=self.generation_worker,
@@ -621,21 +633,8 @@ class ContactPanel:
             contact = ContactSheetPro()
             
             # EN: Generate using the generate() method / CN: 使用generate()方法生成
-            result = contact.generate(
-                input_dir=params['input_folder'],
-                orientation=params['orientation'],  # EN: Pass orientation parameter / CN: 传递方向参数
-                output_dir=params['output_folder'],
-                format=params['format'],
-                manual_film=params['manual_film'],
-                emulsion_number=params['emulsion_number'],
-                show_date=params['show_date'],
-                show_exif=params['show_exif'],
-                sort_method=params['sort_method'],
-                reverse=params['reverse'],
-                lang=self.lang,  # EN: Localize messages / CN: 按当前语言输出
-                progress_callback=progress_update
-            )
-            
+            result = contact.generate(progress_callback=progress_update, **params)
+
             if result['output_paths']:
                 progress_update(f"{len(result['output_paths'])} 页 / pages · {result['frames_count']} 张 / frames")
                 self.ui.post(self.on_generation_complete, result["output_paths"],
@@ -653,10 +652,7 @@ class ContactPanel:
         EN: Handle generation completion
         CN: 生成完成回调
         """
-        self.sheet_path = self.sheet_source = None
-        self.pages, self.page_index = pages, 0
         result_path = pages[0]
-        self._redraw_sheet()
         self.progress.stop()
         self.progress.pack_forget()
         self.generate_button.config(state="normal")
@@ -759,5 +755,6 @@ class ContactPanel:
                 "Date (Old to New)",
                 "Date (New to Old)"
             ]
+        index = self.sort_combo.current()
         self.sort_combo['values'] = options
-        self.sort_combo.current(0)
+        self.sort_combo.current(max(0, index))

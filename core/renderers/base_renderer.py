@@ -1,10 +1,13 @@
+from core.io.photos import open_photo
 # core/renderers/base_renderer.py
 import os
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
 class BaseFilmRenderer:
-    def __init__(self, font_path="consola.ttf", font_size=44):
+    def __init__(self, font_path="consola.ttf", font_size=44, *, scale=1, photo_loader=open_photo):
+        self.scale = scale
+        self.open_photo = photo_loader
         # EN: Get resource base path (works both in dev and PyInstaller exe)
         # CN: 获取资源基础路径（开发环境和打包后的 exe 都适用）
         if getattr(sys, 'frozen', False):
@@ -17,21 +20,21 @@ class BaseFilmRenderer:
         
         # A. EN: Standard Font / CN: 标准字体
         try:
-            self.font = ImageFont.truetype(font_path, font_size)
+            self.font = ImageFont.truetype(font_path, self.px(font_size))
         except (OSError, ValueError):
             self.font = ImageFont.load_default()
 
         # B. EN: Metadata Font (Seven Segment) / CN: 元数据字体 (数码管)
         seg_path = os.path.join(base_path, "assets", "fonts", "LiquidCrystal-Bold.otf")
         try:
-            self.seg_font = ImageFont.truetype(seg_path, 40)
+            self.seg_font = ImageFont.truetype(seg_path, self.px(40))
         except (OSError, ValueError):
             self.seg_font = self.font
 
         # C. EN: Edge Marking Font (LED Dot-Matrix) / CN: 侧边喷码字体 (点阵)
         led_path = os.path.join(base_path, "assets", "fonts", "consola.ttf")
         try:
-            self.led_font = ImageFont.truetype(led_path, 48)
+            self.led_font = ImageFont.truetype(led_path, self.px(48))
         except (OSError, ValueError):
             print(f"CN: [!] 未找到喷码字体: {led_path}, 将回退。")
             self.led_font = self.font
@@ -39,7 +42,7 @@ class BaseFilmRenderer:
         # D. EN: LED Dot-Matrix1 Font (for 135 date display) / CN: LED Dot-Matrix1 字体 (用于 135 日期显示)
         led_dot_path = os.path.join(base_path, "assets", "fonts", "LED Dot-Matrix1.ttf")
         try:
-            self.led_dot_font = ImageFont.truetype(led_dot_path, 40)
+            self.led_dot_font = ImageFont.truetype(led_dot_path, self.px(40))
         except (OSError, ValueError):
             print(f"CN: [!] 未找到 LED Dot-Matrix1 字体: {led_dot_path}, 将回退到数码管字体。")
             self.led_dot_font = self.seg_font
@@ -47,10 +50,14 @@ class BaseFilmRenderer:
         # E. EN: IntoDotMatrix Font (alternative for 135 date stamp) / CN: IntoDotMatrix 字体（135 日期喷码备用）
         into_dot_path = os.path.join(base_path, "assets", "fonts", "intodotmatrix.ttf")
         try:
-            self.into_dot_font = ImageFont.truetype(into_dot_path, 40)
+            self.into_dot_font = ImageFont.truetype(into_dot_path, self.px(40))
         except (OSError, ValueError):
             print(f"CN: [!] 未找到 IntoDotMatrix 字体: {into_dot_path}, 将回退到 LED Dot-Matrix1。")
             self.into_dot_font = self.led_dot_font
+
+    def px(self, pixels):
+        """Convert a distance in print pixels to this canvas scale."""
+        return round(pixels * self.scale)
 
     def prepare_canvas(self, w, h, emulsion_number=None):
         """
@@ -86,7 +93,7 @@ class BaseFilmRenderer:
 
     def create_stretched_triangle(self, color):
         """EN: 16x34 base triangle / CN: 生成基础拉伸三角符号"""
-        base_w, base_h = 16, 34
+        base_w, base_h = self.px(16), self.px(34)
         tri_img = Image.new('RGBA', (base_w, base_h), (0, 0, 0, 0))
         d = ImageDraw.Draw(tri_img)
         d.polygon([(0, base_h), (base_w, base_h // 2), (0, 0)], fill=color)
@@ -95,9 +102,9 @@ class BaseFilmRenderer:
     def create_rotated_text(self, text, angle=90, color=(245, 130, 35, 210)):
         left, top, right, bottom = self.led_font.getbbox(text)
         w, h = right - left, bottom - top
-        txt_img = Image.new('RGBA', (w + 20, h + 10), (0, 0, 0, 0))
+        txt_img = Image.new('RGBA', (w + self.px(20), h + self.px(10)), (0, 0, 0, 0))
         draw = ImageDraw.Draw(txt_img)
-        draw.text((10, 0), text, font=self.led_font, fill=color)
+        draw.text((self.px(10), 0), text, font=self.led_font, fill=color)
         return txt_img.rotate(angle, expand=True)
     
     def create_rotated_seg_text(self, text, angle, color):
@@ -106,9 +113,9 @@ class BaseFilmRenderer:
         CN: 标准数码管文字生成器，支持旋转，复用项目内置 seg_font。
         """
         l, t, r, b = self.seg_font.getbbox(text)
-        img = Image.new('RGBA', (r - l + 20, b - t + 10), (0, 0, 0, 0))
+        img = Image.new('RGBA', (r - l + self.px(20), b - t + self.px(10)), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
-        draw.text((10, 0), text, font=self.seg_font, fill=color)
+        draw.text((self.px(10), 0), text, font=self.seg_font, fill=color)
         return img.rotate(angle, expand=True)
     
     def get_clean_exif(self, data):

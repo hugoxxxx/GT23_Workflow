@@ -3,7 +3,6 @@
 # CN: 6x7 画幅渲染器，带有校准的喷码逻辑
 
 import random
-from core.io.photos import open_photo
 from PIL import Image, ImageDraw
 from .base_renderer import BaseFilmRenderer
 
@@ -36,7 +35,7 @@ class Renderer67(BaseFilmRenderer):
         # CN: 1. 物理常数与缩放字号
         MARGIN_RATIO = 2.75 / 56.0 
         PHOTO_ASPECT = 70.0 / 56.0 
-        scaled_seg_font = self.seg_font.font_variant(size=32)
+        scaled_seg_font = self.seg_font.font_variant(size=self.px(32))
         
         # EN: 2. [Precise injection] Get unified roll info from first image
         # CN: 2. [精准注入] 获取全卷统一信息
@@ -57,7 +56,7 @@ class Renderer67(BaseFilmRenderer):
         # EN: 2. Precise physical dimension calculation
         # CN: 2. 物理尺寸精准计算
         col_pitch = (c_w - 2 * m_x) // cols
-        photo_w = col_pitch - 150 
+        photo_w = col_pitch - self.px(150)
         photo_h = int(photo_w / PHOTO_ASPECT)
         side_margin = int(photo_h * MARGIN_RATIO)
         strip_h = photo_h + 2 * side_margin
@@ -68,7 +67,7 @@ class Renderer67(BaseFilmRenderer):
         # CN: 645 的物理宽度大约是 67 宽度的 0.85 倍
         marking_step = int(photo_w * 0.85) 
 
-        tri_p = self.create_stretched_triangle(color=cur_color).resize((int(15 * 3.5), 15))
+        tri_p = self.create_stretched_triangle(color=cur_color).resize((self.px(52), self.px(15)))
 
         # EN: --- 4. Rendering loop ---
         # CN: --- 4. 渲染循环 ---
@@ -102,22 +101,22 @@ class Renderer67(BaseFilmRenderer):
             
             # EN: Third row markings only within valid area
             # CN: 第三行的喷码只在有效的区域内
-            marking_limit = m_x + 2 * col_pitch - 200 if r == 2 else c_w - 200
+            marking_limit = m_x + 2 * col_pitch - self.px(200) if r == 2 else c_w - self.px(200)
             while current_marking_x < marking_limit:
                 # EN: Place marking in top margin center / CN: 喷码置于上黑边中心
-                draw.text((current_marking_x, sy + (side_margin // 2) - 15), 
+                draw.text((current_marking_x, sy + (side_margin // 2) - self.px(15)),
                         raw_text, font=self.led_font, fill=cur_color)
                 # EN: Step by 645 physical increment with small random instability
                 # CN: 按 645 物理步进，并加入微小随机不稳定性
-                current_marking_x += marking_step + random.randint(-20, 20)
+                current_marking_x += marking_step + random.randint(self.px(-20), self.px(20))
 
             for c in range(row_cols):
                 if r < 2:  # EN: First 2 rows / CN: 前两行
                     idx = r * 4 + c
-                    curr_x = m_x + c * col_pitch + 20
+                    curr_x = m_x + c * col_pitch + self.px(20)
                 else:  # EN: Third row, only use first 2 positions / CN: 第三行，只使用前2个位置
                     idx = 8 + c  # EN: Third row starts from frame 9 (index 8) / CN: 第三行从第9张开始编号（索引8）
-                    curr_x = m_x + c * col_pitch + 20  # EN: Use same layout, but only 2 positions / CN: 使用相同布局，但只使用前2个
+                    curr_x = m_x + c * col_pitch + self.px(20)  # EN: Use same layout, but only 2 positions / CN: 使用相同布局，但只使用前2个
 
                 py = sy + side_margin 
                 
@@ -125,10 +124,10 @@ class Renderer67(BaseFilmRenderer):
                 # CN: 总是绘制三角形和序号，即使没有照片
                 num_str = str(idx + 1)
                 num_tw = draw.textlength(num_str, font=self.font)
-                ax_start = (curr_x + photo_w // 2) - (tri_p.width + 50 + num_tw) // 2
-                ay = py + photo_h + 5 
-                canvas.paste(tri_p, (int(ax_start), int(ay + 5)), tri_p)
-                draw.text((int(ax_start + tri_p.width + 50), int(ay)), num_str, font=self.font, fill=cur_color)
+                ax_start = (curr_x + photo_w // 2) - (tri_p.width + self.px(50) + num_tw) // 2
+                ay = py + photo_h + self.px(5)
+                canvas.paste(tri_p, (int(ax_start), int(ay + self.px(5))), tri_p)
+                draw.text((int(ax_start + tri_p.width + self.px(50)), int(ay)), num_str, font=self.font, fill=cur_color)
                 
                 # EN: If photo exists, render it and related information
                 # CN: 如果有对应的照片，则绘制照片和相关信息
@@ -153,13 +152,13 @@ class Renderer67(BaseFilmRenderer):
                     # CN: 如果可用，绘制日期
                     if date_str and str(date_str).strip().upper() != "NONE":
                         date_layer = self.create_rotated_seg_text(date_str, 90, cur_color)
-                        canvas.paste(date_layer, (int(right_margin_center_x - 45), int(py + photo_h // 2 - date_layer.height // 2)), date_layer)
+                        canvas.paste(date_layer, (int(right_margin_center_x - self.px(45)), int(py + photo_h // 2 - date_layer.height // 2)), date_layer)
 
                     # EN: Draw EXIF if available
                     # CN: 如果可用，绘制 EXIF
                     if exif_str and str(exif_str).strip().upper() != "NONE":
                         exif_layer = self.create_rotated_seg_text(exif_str, 90, cur_color)
-                        canvas.paste(exif_layer, (int(right_margin_center_x + 5), int(py + photo_h // 2 - exif_layer.height // 2)), exif_layer)
+                        canvas.paste(exif_layer, (int(right_margin_center_x + self.px(5)), int(py + photo_h // 2 - exif_layer.height // 2)), exif_layer)
 
         # EN: --- Fixed right-side crop ---
         # CN: --- 固定右侧裁切 ---
@@ -175,7 +174,7 @@ class Renderer67(BaseFilmRenderer):
     def _paste_photo(self, canvas, path, x, y, w, h, force_landscape=False):
         # EN: Helper method to paste and resize photo with optional landscape forcing
         # CN: 辅助方法：粘贴并调整照片大小，支持强制横向
-        with open_photo(path) as img:
+        with self.open_photo(path) as img:
             img_w, img_h = img.size
             if force_landscape and img_h > img_w: img = img.rotate(-90, expand=True)
             img = img.resize((w, h), Image.Resampling.LANCZOS)

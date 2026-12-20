@@ -37,7 +37,7 @@ class ImageSaver:
         return save_jpeg(img_to_save, save_path, quality, exif_bytes or b"", limit)
 
 
-def save_jpeg(image, path, quality=95, exif=b"", limit=True):
+def save_jpeg(image, path, quality=95, exif=b"", limit=True, *, dpi=None):
     """先完整编码，再独占发布。重复导出或同名输入均保留已有作品。"""
     folder = os.path.dirname(path) or "."
     stem, ext = os.path.splitext(path)
@@ -45,8 +45,10 @@ def save_jpeg(image, path, quality=95, exif=b"", limit=True):
         staging = tmp.name
     try:
         # 保持画幅、照片尺寸及元数据，只有超限时才降低质量。
+        options = {"dpi": dpi} if dpi is not None else {}
+
         def encode(level):
-            image.save(staging, "JPEG", quality=level, subsampling=0, exif=exif, icc_profile=SRGB)
+            image.save(staging, "JPEG", quality=level, subsampling=0, exif=exif, icc_profile=SRGB, **options)
             return os.path.getsize(staging)
 
         size = encode(quality)

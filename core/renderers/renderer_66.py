@@ -3,7 +3,6 @@
 # CN: 6x6 胶片渲染器，支持精准裁切和溢出处理
 
 import random
-from core.io.photos import open_photo
 from PIL import Image, ImageDraw
 from .base_renderer import BaseFilmRenderer
 
@@ -30,7 +29,7 @@ class Renderer66(BaseFilmRenderer):
         # EN: Calculate frame dimensions based on aspect ratio
         # CN: 根据宽高比计算帧尺寸
         STRIP_RATIO = 61.5 / 56.0 
-        v_padding_top = 80 
+        v_padding_top = self.px(80)
         frame_box_h = (c_h - m_y_t - m_y_b - (rows * h_gap)) // rows
         strip_w = int(frame_box_h * STRIP_RATIO)
         max_photo_w = int(frame_box_h) 
@@ -64,10 +63,10 @@ class Renderer66(BaseFilmRenderer):
             
             # EN: Place marking text at regular intervals
             # CN: 按间隔放置喷码文本
-            marking_y = m_y_t - v_padding_top + 40
-            while marking_y < c_h - 100:
+            marking_y = m_y_t - v_padding_top + self.px(40)
+            while marking_y < c_h - self.px(100):
                 lx = sx + black_margin_w // 2 - edge_layer.width // 2
-                canvas.paste(edge_layer, (int(lx), int(marking_y + random.randint(-30, 30))), edge_layer)
+                canvas.paste(edge_layer, (int(lx), int(marking_y + random.randint(self.px(-30), self.px(30)))), edge_layer)
                 marking_y += step_645
 
             # EN: 2. Render photos and metadata (process all positions)
@@ -85,14 +84,14 @@ class Renderer66(BaseFilmRenderer):
                 r_mid = sx + strip_w - black_margin_w // 2
                 tri_raw = self.create_stretched_triangle(color=cur_color)
                 tri_final = tri_raw.resize((int(tri_raw.size[0] * 3.5), tri_raw.size[1])).rotate(-90, expand=True)
-                canvas.paste(tri_final, (int(r_mid - tri_final.width//2), int(curr_y + frame_box_h//2 - 105)), tri_final)
+                canvas.paste(tri_final, (int(r_mid - tri_final.width//2), int(curr_y + frame_box_h//2 - self.px(105))), tri_final)
                 num_layer = self.create_rotated_text(str(idx + 1), 90, color=cur_color)
                 canvas.paste(num_layer, (int(r_mid - num_layer.width//2), int(curr_y + frame_box_h//2)), num_layer)
 
                 # EN: If photo exists, render it and related information
                 # CN: 如果有对应的照片，则绘制照片和相关信息
                 if idx < len(img_list):
-                    with open_photo(img_list[idx]) as img:
+                    with self.open_photo(img_list[idx]) as img:
                         img_w, img_h = img.size
                         scale = frame_box_h / img_h
                         new_w, new_h = int(img_w * scale), int(img_h * scale)
@@ -112,7 +111,7 @@ class Renderer66(BaseFilmRenderer):
                     if not show_exif:
                         exif_str = None
                     
-                    text_y_start = curr_y + new_h + 15
+                    text_y_start = curr_y + new_h + self.px(15)
                     # EN: Draw date string if available
                     # CN: 如果可用，绘制日期字符串
                     if date_str and str(date_str).strip().upper() != "NONE":
@@ -122,7 +121,7 @@ class Renderer66(BaseFilmRenderer):
                     # EN: Draw EXIF info string if available
                     # CN: 如果可用，绘制 EXIF 信息字符串
                     if exif_str and str(exif_str).strip().upper() != "NONE":
-                        draw.text((sx + strip_w//2 - draw.textlength(exif_str, font=self.seg_font)//2, text_y_start + 45), 
+                        draw.text((sx + strip_w//2 - draw.textlength(exif_str, font=self.seg_font)//2, text_y_start + self.px(45)),
                             exif_str, font=self.seg_font, fill=cur_color)
 
             # EN: 3. Precise cropping (fixed crop after last preset row)

@@ -1,13 +1,16 @@
 import os
 import tempfile
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
+from threading import Event
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
+from apps.contact_preview import ContactPreview
 from apps.contact_sheet import ContactSheetPro
+from gui.panels.contact_panel import ContactPanel
 from core.io.saver import save_jpeg
 from gui.controllers.border_controller import BorderController
 
@@ -299,7 +302,7 @@ class WorkflowTests(unittest.TestCase):
     def test_135_long_roll_single_sheet(self):
         sheet = ContactSheetPro()
         renderer = sheet.renderers["135"]
-        for count in (36, 37, 40, 41, 42, 43, 72):
+        for count in (36, 37, 40, 41, 42, 43, 46, 47, 72):
             with self.subTest(count=count):
                 for i in range(len(list(self.src.glob("*.jpg"))), count):
                     Image.new("RGB", (90, 60), (20 + i * 3, 80, 160)).save(self.src / f"{i:03}.jpg")
@@ -309,20 +312,28 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(result["frames_count"], count)
                 self.assertEqual(len(result["output_paths"]), 1)
                 with Image.open(result["output_path"]) as image:
-                    self.assertEqual(image.size, (4800, 6000))
+                    self.assertEqual(image.info.get("dpi"), (600, 600))
+                    self.assertEqual(image.getpixel((0, 0)), (235, 235, 235))
                     if count == 36:
+                        self.assertEqual(image.size, (4800, 6000))
                         # Original 6 x 6 sheet, last photo at bottom right.
                         self.assertAlmostEqual(image.getpixel((4250, 4800))[0], 125, delta=6)
                         continue
-                    rows, pitch, left, top, gap = renderer.long_roll_layout(count, *image.size, 150, 100)
+                    layout = renderer.long_roll_layout(count, sheet.meta.get_contact_layout("135"))
+                    cols, rows, pitch = layout.cols, layout.rows, layout.pitch
+                    left, top, gap = layout.left, layout.top, layout.gap
+                    self.assertEqual(image.size, (layout.width, layout.height))
+                    if count <= 46:
+                        self.assertEqual(image.size, (6000, 4800))
+                        self.assertEqual(cols, 7 if count <= 40 else 8)
                     h = int(35 * (pitch / 38))
-                    self.assertEqual(rows, (count + 6) // 7)
+                    self.assertEqual(rows, (count + cols - 1) // cols)
                     for i in range(count):
-                        row, col = divmod(i, 7)
+                        row, col = divmod(i, cols)
                         x = left + col * pitch + pitch // 2
                         y = top + row * (h + gap) + h // 2
                         self.assertAlmostEqual(image.getpixel((x, y))[0], 20 + 3 * i, delta=6)
-                    last = (count - 1) % 7 + 1
+                    last = (count - 1) % cols + 1
                     start = left + last * pitch
                     base = top + (rows - 1) * (h + gap)
                     self.assertLess(image.getpixel((start + pitch // 2, base + h // 2))[0], 20)
@@ -330,6 +341,79 @@ class WorkflowTests(unittest.TestCase):
                     self.assertLess(image.getpixel((tail, base + h // 4))[0], 20)
                     self.assertGreater(image.getpixel((tail, base + h * 3 // 4))[0], 220)
                     self.assertGreater(image.getpixel((start + 2 * pitch + 20, base + h // 4))[0], 220)
+
+    def test_135_layout_bounds(self):
+        sheet = ContactSheetPro()
+        cfg = sheet.meta.get_contact_layout("135")
+        for count in range(37, 301):
+            with self.subTest(count=count):
+                layout = sheet.renderers["135"].long_roll_layout(count, cfg)
+                last = count - (layout.rows - 1) * layout.cols
+                self.assertGreater(last, 0)
+                self.assertLessEqual(last + 2, layout.cols)
+                self.assertEqual(sorted((layout.width, layout.height)), [4800, 6000])
+                self.assertGreaterEqual(min(layout.left, layout.top), 150)
+                h = int(35 * (layout.pitch / 38))
+                bottom = layout.top + layout.rows * h + (layout.rows - 1) * layout.gap
+                self.assertLessEqual(bottom, layout.height - 150)
+                self.assertLessEqual(layout.left + layout.cols * layout.pitch, layout.width - 150)
+
+    def test_135_reflow_after_decode_failure(self):
+        broken = Path(self.add("00.jpg", size=(768, 512)))
+        broken.write_bytes(broken.read_bytes()[:-500])
+        for i in range(1, 37):
+            self.add(f"{i:02}.jpg")
+        result = ContactSheetPro().generate(self.src, self.output, format="135", emulsion_number="")
+        self.assertTrue(result["partial"], result)
+        self.assertEqual(result["frames_count"], 36)
+        with Image.open(result["output_path"]) as image:
+            self.assertEqual(image.size, (4800, 6000))
+            self.assertEqual(image.info.get("dpi"), (600, 600))
+
+    def preview_sheet(self, fmt, page=0, **kwargs):
+        contact = ContactSheetPro(preview=ContactPreview(page, Event()))
+        result = contact.generate(self.src, self.output, format=fmt, emulsion_number="", **kwargs)
+        self.assertFalse(self.output.exists())
+        self.addCleanup(result["image"].close)
+        return result
+
+    def test_preview_page_order_and_cache(self):
+        for i in range(13):
+            Image.new("RGB", (90, 90), (18 * i, 80, 120)).save(self.src / f"{i:02}.jpg")
+        first = self.preview_sheet("6x6")
+        self.assertEqual(first["count"], 2)
+        second = self.preview_sheet("6x6", 1)
+        reverse = self.preview_sheet("6x6", reverse=True)
+        for result, expected in ((first, 0), (second, 216), (reverse, 216)):
+            self.assertAlmostEqual(result["image"].getpixel((380, 350))[0], expected, delta=4)
+
+    def test_preview_formats_and_long_roll(self):
+        self.add("00.jpg")
+        for fmt, direction, size in (("135HF", "L", (1600, 2000)), ("135HF", "P", (1600, 2000)),
+                                     ("645", "L", (2000, 1600)), ("645", "P", (1600, 2000)),
+                                     ("67", "L", (2000, 1600)), ("135", "L", (1600, 2000))):
+            with self.subTest(fmt=fmt, direction=direction):
+                self.assertEqual(self.preview_sheet(fmt, orientation=direction)["image"].size, size)
+        for i in range(1, 37):
+            Image.new("RGB", (90, 60), "blue").save(self.src / f"{i}.jpg")
+        self.assertEqual(self.preview_sheet("135")["image"].size, (2000, 1600))
+
+    def test_cancel_and_ignore_late_preview(self):
+        self.add("01.jpg")
+        stop = Event()
+        stop.set()
+        with self.assertRaises(CancelledError):
+            ContactSheetPro(preview=ContactPreview(0, stop)).generate(self.src, None)
+        panel = Mock()
+        ContactPanel._finish_preview(panel, stop, {}, "")
+        panel._redraw_sheet.assert_not_called()
+        self.assertFalse(panel._preview_busy)
+
+    def test_leave_half_frame_restores_detected_format(self):
+        panel = Mock(_original_format="6x6")
+        panel.half_frame_var.get.return_value = False
+        ContactPanel.on_hf_toggle(panel)
+        panel._set_format.assert_called_once_with("6x6")
 
     def test_pagination(self):
         for i in range(13):

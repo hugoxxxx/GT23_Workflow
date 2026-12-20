@@ -1,4 +1,5 @@
 import logging
+from concurrent.futures import CancelledError
 
 # contact_sheet.py
 import os
@@ -15,14 +16,22 @@ from core.renderers.renderer_645 import Renderer645
 
 
 class ContactSheetPro:
-    def __init__(self):
+    def __init__(self, *, preview=None):
         self.meta = MetadataHandler()
+        self.preview = preview
+        self.print_cfg = self.meta.get_contact_layout("135")
+        options = {}
+        if preview:
+            self.meta.contact_layouts = {
+                key: preview.scaled_config(cfg) for key, cfg in self.meta.contact_layouts.items()
+            }
+            options = {"scale": preview.scale, "photo_loader": preview.open_photo}
         self.renderers = {
-            "66": Renderer66(), 
-            "645": Renderer645(), 
-            "67": Renderer67(), 
-            "135": Renderer135(),
-            "135HF": Renderer135HF()
+            "66": Renderer66(**options),
+            "645": Renderer645(**options),
+            "67": Renderer67(**options),
+            "135": Renderer135(**options),
+            "135HF": Renderer135HF(**options)
         }
 
     def run(self):
@@ -138,6 +147,9 @@ class ContactSheetPro:
             # EN: Get image paths / CN: 获取图片路径
             paths = (os.path.join(input_dir, name) for name in sorted(os.listdir(input_dir))
                      if name.lower().endswith(EXTENSIONS))
+            preview = self.preview
+            if preview:
+                paths = preview.paths(paths)
             raw_imgs = list(readable_headers(paths, errors))
             if not raw_imgs:
                 raise ValueError(_t("未找到可读取的图片", "No readable images"))
@@ -149,6 +161,8 @@ class ContactSheetPro:
                 # EN: Sort by EXIF date, fallback to filename if dates are equal or missing
                 # CN: 按拍摄日期排序，如果日期相同或缺失则回序至文件名
                 def get_date_key(path):
+                    if preview:
+                        preview.check()
                     try:
                         d = self.meta.get_data(path)
                         return (d.get("DateTime", "9999:99:99 99:99:99"), path)
@@ -205,26 +219,40 @@ class ContactSheetPro:
                 capacity = int(grid["cols"]) * int(grid["rows"])
             if capacity < 1:
                 raise ValueError("索引页容量必须大于零")
-            os.makedirs(output_dir, exist_ok=True)
-            for start in range(0, len(img_paths), capacity):
+            starts = range(0, len(img_paths), capacity)
+            if preview:
+                preview.check()
+                page_count = len(starts)
+                page = min(max(0, preview.page), page_count - 1)
+                starts = [starts[page]]
+            else:
+                os.makedirs(output_dir, exist_ok=True)
+            for start in starts:
                 # EN: 3. Render canvas / CN: 3. 渲染画布
                 if progress_callback:
                     progress_callback(_t("正在渲染索引页...", "Rendering contact sheet..."))
 
                 batch = img_paths[start:start + capacity]
                 while batch:
+                    # A failed decode can change the row count or even the orientation.
+                    width, height = cfg.get("canvas_w", 4800), cfg.get("canvas_h", 6000)
+                    options = {}
+                    if layout_key == "135" and len(batch) > 36:
+                        layout = renderer.long_roll_layout(len(batch), self.print_cfg)
+                        if preview:
+                            layout = preview.scaled_roll(layout)
+                        width, height = layout.width, layout.height
+                        options["layout"] = layout
                     canvas, user_emulsion = renderer.prepare_canvas(
-                        cfg.get("canvas_w", 4800), cfg.get("canvas_h", 6000),
-                        emulsion_number=emulsion_number
+                        width, height, emulsion_number=emulsion_number
                     )
                     suffix = f"_{len(pages)+1:03}" if len(img_paths) > capacity else ""
-                    dest = os.path.join(output_dir, f"ContactSheet_{layout_key}{suffix}.jpg")
                     with canvas:
                         try:
                             rendered = renderer.render(
                                 canvas, batch, cfg, self.meta, user_emulsion,
                                 sample_data=sample_data, orientation=orientation,
-                                show_date=show_date, show_exif=show_exif
+                                show_date=show_date, show_exif=show_exif, **options
                             )
                         except PhotoReadError as exc:
                             if exc.path not in batch:
@@ -232,7 +260,15 @@ class ContactSheetPro:
                             errors.append(str(exc))
                             batch.remove(exc.path)
                             continue
-                        filename, _ = save_jpeg(rendered, dest)
+                        if preview:
+                            preview.check()
+                            return {"image": rendered.copy(), "page": page, "count": page_count,
+                                    "errors": errors}
+                        dest = os.path.join(output_dir, f"ContactSheet_{layout_key}{suffix}.jpg")
+                        if layout_key == "135":
+                            filename, _ = save_jpeg(rendered, dest, dpi=(600, 600))
+                        else:
+                            filename, _ = save_jpeg(rendered, dest)
                     saved += len(batch)
                     pages.append(os.path.join(output_dir, filename))
                     break
@@ -241,10 +277,16 @@ class ContactSheetPro:
                 if progress_callback:
                     progress_callback(_t(f"已保存至 {pages[-1]}", f"Saved to {pages[-1]}"))
 
+        except CancelledError:
+            raise
         except Exception as exc:
+            if self.preview:
+                raise
             logging.getLogger(__name__).exception("Contact sheet failed")
             errors.append(f"{_t('错误', 'Error')}: {exc}")
 
+        if self.preview:
+            raise ValueError(errors[0] if errors else _t("无可预览照片", "No preview available"))
         message = _t("成功", "Success")
         if errors:
             message = _t(f"已保存 {len(pages)} 页，共 {saved} 张", f"Saved {len(pages)} pages, {saved} frames")

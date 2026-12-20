@@ -3,7 +3,6 @@
 # CN: 645 胶片渲染器 (横纵向模式)
 
 import random
-from core.io.photos import open_photo
 from PIL import Image, ImageDraw
 from .base_renderer import BaseFilmRenderer
 
@@ -67,11 +66,11 @@ class Renderer645(BaseFilmRenderer):
             strip_w = int(photo_h * STRIP_RATIO)
             
             edge_layer = self.create_rotated_text(raw_text, angle=90, color=cur_color)
-            tri_l = self.create_stretched_triangle(color=cur_color).resize((int(15 * 3.5), 15)).rotate(-90, expand=True)
+            tri_l = self.create_stretched_triangle(color=cur_color).resize((self.px(52), self.px(15))).rotate(-90, expand=True)
 
             for c in range(cols):
                 sx = m_x + c * (area_w + cg) + (area_w - strip_w) // 2
-                draw.rectangle([sx, m_y_t - 80, sx + strip_w, c_h], fill=(12, 12, 12))
+                draw.rectangle([sx, m_y_t - self.px(80), sx + strip_w, c_h], fill=(12, 12, 12))
                 
                 # EN: --- 1. Marking logic: Align to top with jitter limited to downward only ---
                 # CN: --- 1. 喷码逻辑：对齐靠上 + 限制抖动向上越界 ---
@@ -81,15 +80,15 @@ class Renderer645(BaseFilmRenderer):
                 marking_step_y = c_h // 4  # EN: Fixed 4 positions / CN: 固定 4 个
                 # EN: Start point slightly below edge, jitter (0, +100) to ensure no upward overflow
                 # CN: 起始点设在边缘稍下方，jitter 范围设为 (0, +100)，确保不往上跑
-                marking_y = (m_y_t - 80) + random.randint(0, 100) 
+                marking_y = (m_y_t - self.px(80)) + random.randint(self.px(0), self.px(100))
                 
                 left_margin_w = (strip_w - photo_w) // 2
-                while marking_y < c_h - 100:
+                while marking_y < c_h - self.px(100):
                     lx = sx + (left_margin_w // 2) - (edge_layer.width // 2)
                     canvas.paste(edge_layer, (int(lx), int(marking_y)), edge_layer)
                     # EN: Step increment plus random downward jitter
                     # CN: 步进加随机向下抖动
-                    marking_y += marking_step_y + random.randint(0, 50)
+                    marking_y += marking_step_y + random.randint(self.px(0), self.px(50))
 
                 # EN: --- EXIF distance correction (synchronized to be closer to photo) ---
                 # CN: --- EXIF 距离修正 (同步贴近照片) ---
@@ -101,7 +100,7 @@ class Renderer645(BaseFilmRenderer):
                     # EN: Always draw frame number and triangle, even without photo
                     # CN: 总是绘制序号和三角形，即使没有照片
                     r_mid_x = sx + strip_w - (strip_w - photo_w) // 4
-                    canvas.paste(tri_l, (int(r_mid_x - tri_l.width//2), int(curr_y + photo_h//2 - 105)), tri_l)
+                    canvas.paste(tri_l, (int(r_mid_x - tri_l.width//2), int(curr_y + photo_h//2 - self.px(105))), tri_l)
                     num_layer = self.create_rotated_text(str(idx + 1), 90, color=cur_color)
                     canvas.paste(num_layer, (int(r_mid_x - num_layer.width//2), int(curr_y + photo_h//2)), num_layer)
 
@@ -124,7 +123,7 @@ class Renderer645(BaseFilmRenderer):
                         
                         # EN: Base offset from photo bottom (e.g., 60 pixels)
                         # CN: 设定 EXIF 第一行离照片底部的距离 (例如 60 像素)
-                        exif_y_start = curr_y + photo_h + 70 
+                        exif_y_start = curr_y + photo_h + self.px(70)
                         
                         # EN: Draw date string if available
                         # CN: 如果可用，绘制日期字符串
@@ -138,7 +137,7 @@ class Renderer645(BaseFilmRenderer):
                             tw_exif = draw.textlength(exif_str, font=self.seg_font)
                             # EN: Second line follows first with 50-pixel spacing
                             # CN: 第二行紧跟第一行，间距 50 像素
-                            draw.text((px + photo_w//2 - tw_exif//2, exif_y_start + 50), exif_str, font=self.seg_font, fill=cur_color)
+                            draw.text((px + photo_w//2 - tw_exif//2, exif_y_start + self.px(50)), exif_str, font=self.seg_font, fill=cur_color)
 
                 # EN: D. Fixed crop after last preset row
                 # CN: D. 固定裁切到最后一个预设行之后
@@ -153,7 +152,7 @@ class Renderer645(BaseFilmRenderer):
             photo_h = int(photo_w * PHOTO_ASPECT)
             col_pitch = (c_w - 2 * m_x) // cols
             
-            tri_p = self.create_stretched_triangle(color=cur_color).resize((int(15 * 3.5), 15))
+            tri_p = self.create_stretched_triangle(color=cur_color).resize((self.px(52), self.px(15)))
 
             for r in range(rows):
                 sy = m_y_t + r * (strip_h + rg)
@@ -175,7 +174,7 @@ class Renderer645(BaseFilmRenderer):
                     n_l, n_t, n_r, n_b = self.font.getbbox(num_str)
                     num_h = n_b - n_t
                     num_tw = draw.textlength(num_str, font=self.font)
-                    asset_total_w = tri_p.width + 100 + num_tw
+                    asset_total_w = tri_p.width + self.px(100) + num_tw
                     
                     # EN: Horizontal center anchor point
                     # CN: 水平居中锚点
@@ -193,24 +192,24 @@ class Renderer645(BaseFilmRenderer):
                     # EN: If number appears too high, increase +10; if too low, decrease it
                     # CN: 1. 序号 Y 坐标：文字重心微调
                     # CN: 如果序号偏上，增大 +10；如果偏下，减小它
-                    ay = black_area_center_y - (num_h // 2) - 5
+                    ay = black_area_center_y - (num_h // 2) - self.px(5)
 
                     # EN: 2. Triangle Y coordinate: Independent text alignment
                     # EN: If triangle appears higher than text, increase +5
                     # CN: 2. 三角 Y 坐标：独立对齐文字
                     # CN: tri_p_y = ay + 偏移。如果三角比文字靠上，增大 +5
-                    tri_p_y = ay + 10 
+                    tri_p_y = ay + self.px(10)
                     # EN: ---------------------------------------------------------
                     # CN: ---------------------------------------------------------
 
                     # EN: Draw triangle and frame number (even without photo)
                     # CN: 绘制三角形和序号（即使没有照片）
                     canvas.paste(tri_p, (int(ax_start), int(tri_p_y)), tri_p)
-                    draw.text((int(ax_start + tri_p.width + 50), int(ay)), num_str, font=self.font, fill=cur_color)
+                    draw.text((int(ax_start + tri_p.width + self.px(50)), int(ay)), num_str, font=self.font, fill=cur_color)
                     
                     # EN: Top info: Horizontal marking (always display)
                     # CN: 上侧信息：水平喷码（始终显示）
-                    draw.text((curr_x, sy + 10), raw_text, font=self.led_font, fill=cur_color)
+                    draw.text((curr_x, sy + self.px(10)), raw_text, font=self.led_font, fill=cur_color)
                     
                     # EN: If photo exists, render it and related information
                     # CN: 如果有对应的照片，则绘制照片和相关信息
@@ -235,13 +234,13 @@ class Renderer645(BaseFilmRenderer):
                         # CN: 如果可用，绘制日期
                         if date_str and str(date_str).strip().upper() != "NONE":
                             date_layer = self.create_rotated_seg_text(date_str, 90, cur_color)
-                            canvas.paste(date_layer, (int(right_margin_center_x - 45), int(py + photo_h // 2 - date_layer.height // 2)), date_layer)
+                            canvas.paste(date_layer, (int(right_margin_center_x - self.px(45)), int(py + photo_h // 2 - date_layer.height // 2)), date_layer)
 
                         # EN: Draw EXIF if available
                         # CN: 如果可用，绘制 EXIF
                         if exif_str and str(exif_str).strip().upper() != "NONE":
                             exif_layer = self.create_rotated_seg_text(exif_str, 90, cur_color)
-                            canvas.paste(exif_layer, (int(right_margin_center_x + 5), int(py + photo_h // 2 - exif_layer.height // 2)), exif_layer)
+                            canvas.paste(exif_layer, (int(right_margin_center_x + self.px(5)), int(py + photo_h // 2 - exif_layer.height // 2)), exif_layer)
 
             # EN: --- 2. Unified right area fixed crop (similar to L mode) ---
             # CN: --- 2. 统一右侧区域固定裁切 (类似L模式) ---
@@ -260,7 +259,7 @@ class Renderer645(BaseFilmRenderer):
     def _paste_photo(self, canvas, path, x, y, w, h, rotate=False):
         # EN: Helper method to paste and resize photo with optional rotation
         # CN: 辅助方法：粘贴并调整照片大小，支持可选旋转
-        with open_photo(path) as img:
+        with self.open_photo(path) as img:
             if rotate and img.height > img.width: img = img.rotate(90, expand=True)
             if not rotate and img.width > img.height: img = img.rotate(90, expand=True)
             img = img.resize((w, h), Image.Resampling.LANCZOS)
