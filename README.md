@@ -76,6 +76,8 @@
 Windows 通过 `start_gui.bat` 启动，使用 `build_gui.bat` 打包到 `dist/v2.5.1/`。安装依赖使用清华和阿里云镜像。相机图标库沿用外部 `GT23_Assets/logos` 目录。
 在开发环境中运行 `python -m unittest discover -s tests -v`。可执行文件支持 `--self-test`，使用临时测试照片核对预览、导出比例和 EXIF，成功退出码为 0。
 
+测试整卷排版时，运行 `python scripts/sample_roll.py 135 37`，在「底片索引」里选择终端显示的临时目录。测试结束后回到终端按回车，脚本会清理副本。画幅可选 `135`、`645`、`66`、`67`，省略张数时分别生成 36、16、12、10 张。
+
 ## ✨ Featured in v2.4.0 / 历史特性
 
 ### 🎨 Slate Teal Theme / 石板青主题
