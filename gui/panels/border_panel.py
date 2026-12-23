@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, simpledialog
 
 import ttkbootstrap as ttk
-from PIL import Image, ImageTk
+from PIL import ImageTk
 from ttkbootstrap.constants import *
 
 from core.io.photos import FILE_PATTERN
@@ -20,6 +20,7 @@ from gui.components import AestheticGroup, ExifGroup, SettingsGroup, ThumbnailSt
 from gui.components.composition import Composition
 from gui.components.dispatch import Dispatcher
 from gui.components.film_controls import FilmControls
+from gui.components.preview_image import display_size, fit_preview
 from gui.components.share_options import ShareOptions
 from gui.components.split_view import ResizeTimer, SplitView
 from gui.controllers.border_controller import BorderController
@@ -434,7 +435,13 @@ class BorderPanel:
         self.apply_all.configure(text="应用样式到全部 · 保留各图旋转与 EXIF" if self.lang == "zh"
                                  else "Apply style to all · Keep rotation and EXIF")
 
-    def redraw_preview(self):
+    def _preview_bounds(self):
+        c = self.preview_canvas
+        w, h = c.winfo_width(), c.winfo_height()
+        inset = min(px(c, 24), w//12, h//12) if ":" not in self.target_ratio_var.get() else 0
+        return w - 2 * inset, h - 2 * inset
+
+    def redraw_preview(self, prepared=None):
         """EN: Redraw the preview canvas / CN: 重绘预览画布"""
         if getattr(self, 'preview_canvas', None) is None: return
         w = self.preview_canvas.winfo_width()
@@ -449,17 +456,15 @@ class BorderPanel:
         self.composer.free.tile = None
         source = getattr(self, "_current_preview_pil", None)
         if source is not None:
-            # 自由模式给边缘手柄预留操作空间。
-            inset = min(px(c, 24), w//12, h//12) if self.composer.free.enabled else 0
-            ratio = min(1, (w-2*inset) / source.width, (h-2*inset) / source.height)
-            size = max(1, round(source.width * ratio)), max(1, round(source.height * ratio))
-            if (getattr(self, "_display_key", None) == (id(source), size)
+            bounds = self._preview_bounds()
+            key = id(source), display_size(source, bounds)
+            if (getattr(self, "_display_key", None) == key
                     and c.find_withtag("photo")):
                 c.coords("photo", w//2, h//2)
                 return
-            img = source if size == source.size else source.resize(size, Image.Resampling.LANCZOS, reducing_gap=2)
+            img = fit_preview(source, bounds, prepared)
             self._preview_img_ref = ImageTk.PhotoImage(img)
-            self._display_key = (id(source), size)
+            self._display_key = key
             c.delete("all")
             c.create_image(w//2, h//2, image=self._preview_img_ref, tags="photo")
         else:
@@ -571,6 +576,9 @@ class BorderPanel:
 
     def _shutdown(self, event):
         if event.widget == self.parent:
+            if self.preview_after_id:
+                self.parent.after_cancel(self.preview_after_id)
+                self.preview_after_id = None
             self.controller.request_stop()
             self.controller.state.get_next_job_id()
             self.controller.preview_pool.shutdown(wait=False, cancel_futures=True)
@@ -786,7 +794,7 @@ class BorderPanel:
         self.controller.state.get_next_job_id()
         if self.preview_after_id:
             self.parent.after_cancel(self.preview_after_id)
-        self.preview_after_id = self.parent.after(120, self._do_render_preview, img_path)
+        self.preview_after_id = self.parent.after(24, self._do_render_preview, img_path)
 
     def _do_render_preview(self, path):
         self.preview_after_id = None
@@ -796,11 +804,18 @@ class BorderPanel:
         self._preview_error_msg = None
         if self._current_preview_pil is None:
             self.redraw_preview()
+        bounds = self._preview_bounds()
+        self.ui.expect_preview()
+
+        def ready(image, report, job):
+            prepared = fit_preview(image, bounds) if min(bounds) > 10 else None
+            self.ui.post(self._on_preview_success, image, report, job, prepared)
+
         self.controller.request_preview(path, self.film_list,
-            lambda *args: self.ui.post(self._on_preview_success, *args),
+            ready,
             lambda *args: self.ui.post(self._on_preview_error, *args), self.share.settings())
 
-    def _on_preview_success(self, image, report, job):
+    def _on_preview_success(self, image, report, job, prepared=None):
         if not self.controller.state.is_job_current(job):
             return
         self._is_loading_preview = False
@@ -808,7 +823,7 @@ class BorderPanel:
         geometry = report["render_breakdown"]["geometry"]
         self.composer.set_geometry(geometry)
         self._update_preview_info(*geometry["output"])
-        self.redraw_preview()
+        self.redraw_preview(prepared)
         self._check_font_overflow(report)
 
     def _on_preview_error(self, error, job):

@@ -23,6 +23,7 @@ from core.io.photos import EXTENSIONS
 from core.metadata import MetadataHandler
 from gui import palette
 from gui.components.film_controls import FilmControls
+from gui.components.preview_image import fit_preview
 from gui.display import px
 
 
@@ -47,14 +48,17 @@ class ContactPanel:
         self.meta = MetadataHandler()  # EN: Initialize metadata handler / CN: 初始化元数据处理器
         self.setup_ui()
         self._preview_timer = None
+        self._waiting_page = None
         self._preview_cancel = threading.Event()
         self._preview_busy = False
         self._original_format = ""
         self.preview_hint = ""
         self.parent.bind("<Destroy>", self._close_preview, add="+")
-        for variable in (self.orientation_var, self.auto_detect_var, self.film_var,
-                         self.roll_id_var, self.show_date_var, self.show_exif_var, self.sort_var):
+        for variable in (self.orientation_var, self.auto_detect_var,
+                         self.show_date_var, self.show_exif_var, self.sort_var):
             variable.trace_add("write", self._schedule_preview)
+        for variable in (self.roll_id_var, self.film_var):
+            variable.trace_add("write", lambda *_: self._schedule_preview(delay=120))
         self.auto_detect_photos_in()
         self.load_film_library()
     
@@ -256,8 +260,9 @@ class ContactPanel:
         if self.page_count > 1:
             self._schedule_preview(page=(self.page_index + 1) % self.page_count)
 
-    def _schedule_preview(self, *_, page=0):
+    def _schedule_preview(self, *_, page=0, delay=24):
         self._preview_cancel.set()
+        self._waiting_page = None
         if self._preview_timer is not None:
             self.parent.after_cancel(self._preview_timer)
             self._preview_timer = None
@@ -266,31 +271,36 @@ class ContactPanel:
         self.preview_hint = ""
         if self.input_folder_var.get() and self.detected_format:
             self.preview_hint = "正在预览…" if self.lang == "zh" else "Preparing preview…"
-            self._preview_timer = self.parent.after(120, self._start_preview, page)
+            self._preview_timer = self.parent.after(delay, self._start_preview, page)
         self._redraw_sheet()
 
     def _start_preview(self, page):
         # Only the latest request waits for a busy decoder. Never queue old edits.
-        if self._preview_busy:
-            self._preview_timer = self.parent.after(35, self._start_preview, page)
-            return
         self._preview_timer = None
+        if self._preview_busy:
+            self._waiting_page = page
+            return
         params = self._sheet_params()
         self._preview_cancel = threading.Event()
         self._preview_busy = True
+        self.ui.expect_preview()
+        bounds = self.sheet.winfo_width() - 20, self.sheet.winfo_height() - 45
         threading.Thread(target=self._preview_worker, daemon=True,
-                         args=(params, page, self._preview_cancel)).start()
+                         args=(params, page, self._preview_cancel, bounds)).start()
 
-    def _preview_worker(self, params, page, cancelled):
+    def _preview_worker(self, params, page, cancelled, bounds):
         result, error = None, ""
         try:
             from apps.contact_preview import ContactPreview
             from apps.contact_sheet import ContactSheetPro
             contact = ContactSheetPro(preview=ContactPreview(page, cancelled))
             result = contact.generate(output_dir=None, **params)
+            if not cancelled.is_set() and min(bounds) > 10:
+                result["display"] = fit_preview(result["image"], bounds)
         except CancelledError:
             pass
         except Exception as exc:
+            result = None
             error = str(exc)
         finally:
             self.ui.post(self._finish_preview, cancelled, result, error)
@@ -298,6 +308,9 @@ class ContactPanel:
     def _finish_preview(self, cancelled, result, error):
         self._preview_busy = False
         if cancelled.is_set():
+            if self._waiting_page is not None:
+                page, self._waiting_page = self._waiting_page, None
+                self._start_preview(page)
             return
         self.preview_hint = error
         if result is not None:
@@ -306,10 +319,10 @@ class ContactPanel:
             self.page_count = result["count"]
             if result["errors"]:
                 self.log(result["errors"][0])
-        self._redraw_sheet()
+        self._redraw_sheet(prepared=result.get("display") if result else None)
 
-    def _redraw_sheet(self, event=None):
-        from PIL import Image, ImageTk
+    def _redraw_sheet(self, event=None, *, prepared=None):
+        from PIL import ImageTk
         c = self.sheet
         w, h = c.winfo_width(), c.winfo_height()
         if w < 60 or h < 60:
@@ -321,9 +334,7 @@ class ContactPanel:
             return
         try:
             src = self.sheet_source
-            scale = min(1, (w-20)/src.width, (h-45)/src.height)
-            size = max(1, round(src.width*scale)), max(1, round(src.height*scale))
-            self.sheet_image = ImageTk.PhotoImage(src.resize(size, Image.Resampling.LANCZOS, reducing_gap=2))
+            self.sheet_image = ImageTk.PhotoImage(fit_preview(src, (w-20, h-45), prepared))
             c.create_image(w/2, h/2-14, image=self.sheet_image)
             text = f"{self.page_index+1} / {self.page_count}"
             if self.page_count > 1:

@@ -404,10 +404,46 @@ class WorkflowTests(unittest.TestCase):
         stop.set()
         with self.assertRaises(CancelledError):
             ContactSheetPro(preview=ContactPreview(0, stop)).generate(self.src, None)
-        panel = Mock()
+        panel = Mock(_waiting_page=None)
         ContactPanel._finish_preview(panel, stop, {}, "")
         panel._redraw_sheet.assert_not_called()
+        panel._start_preview.assert_not_called()
         self.assertFalse(panel._preview_busy)
+
+    def test_busy_preview_runs_only_latest_requested_page(self):
+        panel = Mock(_preview_busy=True, _waiting_page=None)
+        ContactPanel._start_preview(panel, 1)
+        ContactPanel._start_preview(panel, 0)
+        self.assertIsNone(panel._preview_timer)
+        panel.parent.after.assert_not_called()
+        cancelled = Event()
+        cancelled.set()
+        ContactPanel._finish_preview(panel, cancelled, {}, "")
+        panel._start_preview.assert_called_once_with(0)
+        panel._redraw_sheet.assert_not_called()
+        self.assertIsNone(panel._waiting_page)
+
+    def test_sheet_warmup_matches_sequential_with_broken_jpeg(self):
+        for i in range(6):
+            Image.new("RGB", (90, 60), (30 * i, 70, 20)).save(self.src / f"{i}.jpg")
+        broken = self.src / "2.jpg"
+        broken.write_bytes(broken.read_bytes()[:-20])
+        with patch.object(ContactPreview, "prepare_page", return_value=None):
+            sequential = self.preview_sheet("135", reverse=True)
+        parallel = self.preview_sheet("135", reverse=True)
+        self.assertEqual(len(parallel["errors"]), 1)
+        self.assertEqual(parallel["errors"], sequential["errors"])
+        self.assertEqual(parallel["image"].tobytes(), sequential["image"].tobytes())
+
+    def test_sheet_warmup_respects_cancel_and_cache_limit(self):
+        stop = Event()
+        preview = ContactPreview(0, stop)
+        with patch.object(preview, "_cached_photo") as load:
+            preview.prepare_page([f"{i}.jpg" for i in range(73)])
+            load.assert_not_called()
+        stop.set()
+        with self.assertRaises(CancelledError):
+            preview.prepare_page([f"{i}.jpg" for i in range(5)])
 
     def test_leave_half_frame_restores_detected_format(self):
         panel = Mock(_original_format="6x6")

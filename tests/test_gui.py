@@ -11,6 +11,16 @@ from PIL import Image
 
 
 class DisplayTests(unittest.TestCase):
+    def test_prepared_preview_after_resize(self):
+        from gui.components.preview_image import fit_preview
+        source = Image.new("RGB", (600, 400), "green")
+        small = fit_preview(source, (300, 300))
+        self.assertEqual(small.size, (300, 200))
+        self.assertIs(fit_preview(source, (300, 220), small), small)
+        resized = fit_preview(source, (300, 120), small)
+        self.assertEqual(resized.size, (180, 120))
+        self.assertIs(fit_preview(source, (1200, 900), small), source)
+
     def test_free_direction_snap(self):
         from gui.components.free_frame import drag_axis, adjust_margins
         for scale in (1, 2):

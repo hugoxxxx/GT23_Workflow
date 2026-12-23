@@ -1,5 +1,5 @@
 """In-memory, single-page contact previews. No Tk or output directory access."""
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import replace
 from functools import lru_cache
 import os
@@ -9,7 +9,10 @@ from PIL import Image
 from core.io.photos import DECODE_SLOTS, PHOTO_ERRORS, PhotoReadError, share_rgb
 
 
-@lru_cache(maxsize=72)
+THUMBNAIL_LIMIT = 72
+
+
+@lru_cache(maxsize=THUMBNAIL_LIMIT)
 def _thumbnail(path, modified, size):
     # Cache detached pixels only. Renderers close their own copy after pasting.
     with DECODE_SLOTS, Image.open(path) as src:
@@ -24,18 +27,46 @@ class ContactPreview:
     def __init__(self, page, cancelled):
         self.page = page
         self.cancelled = cancelled
+        self._prepared = {}
 
     def check(self):
         if self.cancelled.is_set():
             raise CancelledError
 
-    def open_photo(self, path):
+    def _cached_photo(self, path):
         self.check()
         try:
             stat = os.stat(path)
-            return _thumbnail(path, stat.st_mtime_ns, stat.st_size).copy()
+            return _thumbnail(path, stat.st_mtime_ns, stat.st_size)
         except PHOTO_ERRORS as exc:
             raise PhotoReadError(path, exc) from exc
+
+    def open_photo(self, path):
+        self.check()
+        cached = self._prepared.pop(path, None)
+        if cached is None:
+            cached = self._cached_photo(path)
+        return cached.copy()
+
+    def _warm_jpeg(self, path):
+        try:
+            return self._cached_photo(path)
+        except PhotoReadError:
+            # 由渲染器按原顺序记录坏图、重算排版。
+            return None
+
+    def prepare_page(self, paths):
+        """仅预热当前页。超过缓存容量时直接按顺序读取，避免缓存反复淘汰。"""
+        self._prepared.clear()
+        if len(paths) > THUMBNAIL_LIMIT:
+            return
+        jpegs = [p for p in paths if p.lower().endswith((".jpg", ".jpeg"))]
+        if len(jpegs) >= 4:
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sheet") as pool:
+                for path, image in zip(jpegs, pool.map(self._warm_jpeg, jpegs)):
+                    self.check()
+                    if image is not None:
+                        self._prepared[path] = image
 
     def paths(self, paths):
         for path in paths:

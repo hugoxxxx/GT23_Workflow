@@ -233,6 +233,8 @@ class ContactSheetPro:
                     progress_callback(_t("正在渲染索引页...", "Rendering contact sheet..."))
 
                 batch = img_paths[start:start + capacity]
+                if preview:
+                    preview.prepare_page(batch)
                 while batch:
                     # A failed decode can change the row count or even the orientation.
                     width, height = cfg.get("canvas_w", 4800), cfg.get("canvas_h", 6000)
