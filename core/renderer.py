@@ -40,6 +40,7 @@ class FilmRenderer:
     def __init__(self, font_main="assets/fonts/palab.ttf", font_sub="assets/fonts/gara.ttf"):
         self.font_main = resolve_path(font_main)
         self.font_sub = resolve_path(font_sub)
+        self._preview_source = None
         self.bg_color = (255, 255, 255)
         self.main_color = (26, 26, 26)   
         self.sub_color = (85, 85, 85)
@@ -66,7 +67,19 @@ class FilmRenderer:
                     except OSError:
                         pass
 
-    def process_image(self, img_path, data, output_dir, target_long_edge=4500, manual_rotation=0, 
+    def _load_preview(self, path, edge, rotation, export_edge):
+        """只保留当前预览底图。构图和排版可变，缓存像素不能由调用方修改。"""
+        stat = os.stat(path)
+        key = (os.path.abspath(path), stat.st_dev, stat.st_ino, stat.st_mtime_ns,
+               stat.st_size, edge, rotation, export_edge)
+        cached = self._preview_source
+        if cached is not None and cached[0] == key:
+            return cached[1].copy(), dict(output_photo=cached[2], load_rotate=0.0, resize=0.0)
+        image, timings = ImageLoader.load_and_preprocess(path, edge, rotation, export_edge)
+        self._preview_source = (key, image.copy(), timings["output_photo"])
+        return image, timings
+
+    def process_image(self, img_path, data, output_dir, target_long_edge=4500, manual_rotation=0,
                     theme="light", is_pure=False, use_lens_branding=True, rainbow_index=0, rainbow_total=1, is_sample=False, 
                     source_img=None, output_prefix="", v_offset=0, h_offset=0, **kwargs):
         """
@@ -80,7 +93,9 @@ class FilmRenderer:
         if source_img:
             img = source_img
         else:
-            img, load_timings = ImageLoader.load_and_preprocess(img_path, target_long_edge, manual_rotation, data.get("export_edge", 4500))
+            preview = not output_dir and target_long_edge and target_long_edge <= 1200
+            load = self._load_preview if preview else ImageLoader.load_and_preprocess
+            img, load_timings = load(img_path, target_long_edge, manual_rotation, data.get("export_edge", 4500))
             timings.update(load_timings)
 
         # --- 阶段 1: 数据准备 (上下文) ---
@@ -214,7 +229,7 @@ class FilmRenderer:
         if not output_dir and target_long_edge <= 1200:
             if final_output.mode == 'RGBA':
                 bg = Image.new('RGB', final_output.size, (0, 0, 0) if theme in ['dark', 'slate_teal'] else (255, 255, 255))
-                bg.paste(final_output, mask=final_output.split()[3])
+                bg.paste(final_output, mask=final_output.getchannel("A"))
                 return bg
             return final_output
             

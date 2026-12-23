@@ -12,6 +12,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from core.io.batch_reader import BatchReader
 from core.io.photos import EXTENSIONS
 from core.metadata import MetadataHandler
 from core.preset_validation import normalize
@@ -167,7 +168,7 @@ class BorderController:
             raise ValueError(f"{key} 数值无效 · {val}") from exc
         return val
 
-    def _render(self, path, cfg, output, film_list, index, count, span):
+    def _render(self, path, cfg, output, film_list, index, count, span, *, source_img=None):
         """预览与导出共用参数解析，界面只传原始设置。"""
         if cfg.get("_auto_layout"):
             cfg = {**cfg, **(self.get_layout_from_aspect(path) or {})}
@@ -204,7 +205,7 @@ class BorderController:
         theme = self.resolve_theme(cfg.get("theme", "light"))
         prefix = f"{index+1:03}_" if theme in ("macaron", "rainbow", "sakura") else ""
         image, report = self.renderer.process_image(
-            path, data, output, target_long_edge=edge if output else 1200,
+            path, data, output, target_long_edge=edge if output else 1200, source_img=source_img,
             manual_rotation=cfg.get("rotation", 0), theme=theme, is_pure=mode == "pure",
             use_lens_branding=cfg.get("branding", True), rainbow_index=index % 9,
             rainbow_total=count, rainbow_range=span, output_prefix=prefix,
@@ -249,20 +250,25 @@ class BorderController:
             series = any(self.resolve_theme(configs.get(path, {}).get("theme", global_cfg.get("theme")))
                          in ("rainbow", "sakura", "macaron") for path in files)
             spans = self._spans(files, configs) if series else repeat((0, 1))
-            for i, (path, span) in enumerate(zip(files, spans)):
-                if self.stop_requested:
-                    break
-                try:
-                    cfg = {**global_cfg, **configs.get(path, {})}
-                    if global_cfg.get("exif_global"):
-                        cfg["exif"] = global_cfg.get("exif", {})
-                    name, _ = self._render(path, cfg, output_dir, film_list, i, total, span)
-                    saved.append(name)
-                except Exception as exc:
-                    errors.append(f"{os.path.basename(path)} · {exc}")
-                    self.log(errors[-1])
-                if self.progress_callback:
-                    self.progress_callback(i + 1, total, os.path.basename(path))
+            with BatchReader(files, configs, global_cfg) as reader:
+                for i, (path, span) in enumerate(zip(files, spans)):
+                    if self.stop_requested:
+                        break
+                    try:
+                        with reader.source(i) as source:
+                            if self.stop_requested:
+                                break
+                            cfg = {**global_cfg, **configs.get(path, {})}
+                            if global_cfg.get("exif_global"):
+                                cfg["exif"] = global_cfg.get("exif", {})
+                            name, _ = self._render(path, cfg, output_dir, film_list, i, total,
+                                                   span, source_img=source)
+                            saved.append(name)
+                    except Exception as exc:
+                        errors.append(f"{os.path.basename(path)} · {exc}")
+                        self.log(errors[-1])
+                    if self.progress_callback:
+                        self.progress_callback(i + 1, total, os.path.basename(path))
             if self.complete_callback:
                 self.complete_callback(dict(success=len(saved) == total, processed=len(saved),
                                             total=total, errors=errors, output_dir=output_dir,

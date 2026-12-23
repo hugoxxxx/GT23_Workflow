@@ -12,12 +12,15 @@ class ShadowEngine:
         EN: Apply multi-layer Gaussian diffuse shadow.
         CN: 应用多层高斯漫反射阴影。
         """
-        # EN: Use transparent black (0,0,0,0) to avoid white corners on compression
-        full_canvas = Image.new("RGBA", (canvas.width + shadow_margin, canvas.height + shadow_margin), (0, 0, 0, 0))
-        shadow_mask = Image.new("RGBA", canvas.size, (0, 0, 0, 140))
-        shadow_pos = (shadow_margin // 2, shadow_margin // 2 + shadow_margin // 8)
-        full_canvas.paste(shadow_mask, shadow_pos)
-        full_canvas = full_canvas.filter(ImageFilter.GaussianBlur(radius=radius))
+        # 黑色阴影只有透明度变化，三个颜色通道始终为零。
+        size = canvas.width + shadow_margin, canvas.height + shadow_margin
+        alpha = Image.new("L", size, 0)
+        x = shadow_margin // 2
+        y = x + shadow_margin // 8
+        alpha.paste(140, (x, y, x + canvas.width, y + canvas.height))
+        full_canvas = Image.new("RGBA", size)
+        full_canvas.putalpha(alpha.filter(ImageFilter.GaussianBlur(radius)))
+        del alpha
         
         canvas_rgba = canvas.convert("RGBA")
         full_canvas.paste(canvas_rgba, (shadow_margin // 2, shadow_margin // 2), canvas_rgba)

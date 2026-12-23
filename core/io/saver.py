@@ -30,7 +30,7 @@ class ImageSaver:
         # 2. EN: Flatten Alpha / CN: 复合 Alpha 通道
         if canvas.mode == "RGBA":
             img_to_save = Image.new("RGB", canvas.size, bg_color)
-            img_to_save.paste(canvas, mask=canvas.split()[3])
+            img_to_save.paste(canvas, mask=canvas.getchannel("A"))
         else:
             img_to_save = canvas.convert("RGB")
             

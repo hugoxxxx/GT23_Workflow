@@ -31,7 +31,8 @@ class TypoEngine:
     def _has_glyph(cls, ttfont, char):
         # EN: Check if the character is supported by the font
         # CN: 检查字库是否支持该字符
-        if not ttfont: return False
+        if ttfont is None:
+            return False
         try:
             for table in ttfont['cmap'].tables:
                 if ord(char) in table.cmap:
@@ -115,22 +116,23 @@ class TypoEngine:
                 widths = []
                 fallback_pil = cls._get_fallback_font(font_size)
                 
+                supported = {c: cls._has_glyph(ttfont, c) for c in set(chars)}
                 for c in chars:
-                    if cls._has_glyph(ttfont, c):
+                    if supported[c]:
                         widths.append(draw.textlength(c, font=pil_font))
                     else:
                         widths.append(draw.textlength(c, font=fallback_pil))
 
                 offsets = [0] * len(chars)
-                if ttfont:
+                if ttfont is not None:
                     for i in range(len(chars) - 1):
-                        if cls._has_glyph(ttfont, chars[i]) and cls._has_glyph(ttfont, chars[i+1]):
+                        if supported[chars[i]] and supported[chars[i+1]]:
                             offsets[i+1] = cls.get_kerning_offset(ttfont, chars[i], chars[i+1], font_size)
                 
                 seg_w = sum(widths) + sum(offsets)
                 prepared_segments.append({
                     "type": "text", "content": content, "color": color,
-                    "width": seg_w, "char_widths": widths, "offsets": offsets
+                    "width": seg_w, "char_widths": widths, "supported": supported
                 })
                 total_w += seg_w + (len(content) * spacing)
             elif seg["type"] == "image":
@@ -154,10 +156,9 @@ class TypoEngine:
                 content = seg["content"]
                 colors = seg["color"] if isinstance(seg["color"], list) else [seg["color"]] * len(content)
                 char_widths = seg["char_widths"]
-                offsets = seg["offsets"]
                 for i, char in enumerate(content):
                     target_font = pil_font
-                    if not cls._has_glyph(ttfont, char):
+                    if not seg["supported"][char]:
                         target_font = cls._get_fallback_font(font_size)
                     cw = char_widths[i] if i < len(char_widths) else draw.textlength(char, font=target_font)
                     draw.text((curr_x, base_y), char, font=target_font, fill=colors[i], anchor="lm")

@@ -4,6 +4,7 @@
 
 import io
 from dataclasses import dataclass
+from functools import lru_cache
 
 import svgwrite
 from cairosvg import svg2png
@@ -280,6 +281,19 @@ class Renderer135(BaseFilmRenderer):
         if strip_width <= 0:
             return
 
+        film_name_lower = film_name.lower()
+        is_movie_film = any(keyword in film_name_lower for keyword in [
+            'vision', 'tungsten', 'daylight', '52', '72', '53', 'double-x',
+            'technical pan', 'infrared', '50d', '250d', '500t', '200t', '1000t',
+            'motion picture', 'movie', 'cinema', 'film'
+        ])
+        layer = self._sprocket_layer(strip_width, strip_h, px_per_mm, is_movie_film, leader_pitch)
+        canvas.paste(layer, (int(x_start), int(sy)), mask=layer)
+
+    @staticmethod
+    @lru_cache(maxsize=2)
+    def _sprocket_layer(strip_width, strip_h, px_per_mm, is_movie_film, leader_pitch):
+        """复用整条齿孔和片尾，编号和文字仍由各帧单独绘制。"""
         # EN: --- 1. Build SVG ---
         # CN: --- 1. 构建 SVG ---
         dwg = svgwrite.Drawing(size=(strip_width, strip_h), profile='tiny')
@@ -417,17 +431,6 @@ class Renderer135(BaseFilmRenderer):
             
             return "".join(path_parts)
 
-        # EN: More accurately determine if movie film
-        # CN: 更精确地判断是否为电影胶卷
-        # EN: Check for movie film keywords
-        # CN: 检查是否包含电影胶卷的关键字
-        film_name_lower = film_name.lower()
-        is_movie_film = any(keyword in film_name_lower for keyword in [
-            'vision', 'tungsten', 'daylight', '52', '72', '53', 'double-x', 
-            'technical pan', 'infrared', '50d', '250d', '500t', '200t', '1000t',
-            'motion picture', 'movie', 'cinema', 'film'
-        ])
-        
         # EN: Draw top and bottom sprockets
         # CN: 绘制顶部和底部齿孔
         current_x = (pitch_px / 4)  # EN: Starting offset, per standard / CN: 起始偏移，符合标准
@@ -485,8 +488,5 @@ class Renderer135(BaseFilmRenderer):
 
         # EN: --- 3. Convert to PIL Image ---
         # CN: --- 3. 转换为 PIL Image ---
-        vector_strip = Image.open(io.BytesIO(png_bytes)).convert('RGBA')
-
-        # EN: Paste vector strip onto main canvas
-        # CN: 将矢量条贴到主画布上
-        canvas.paste(vector_strip, (int(x_start), int(sy)), mask=vector_strip)
+        with Image.open(io.BytesIO(png_bytes)) as strip:
+            return strip.convert("RGBA")
