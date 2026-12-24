@@ -217,6 +217,8 @@ class Composition(ttk.Frame):
         self.panel.on_params_changed()
 
     def double_click(self, event):
+        if not self.geometry_data:
+            return
         title = self.titles.hit(event)
         if title:
             return self.titles.reset(title)
@@ -227,6 +229,9 @@ class Composition(ttk.Frame):
         self.move(0, 0)
 
     def start(self, event):
+        if event is not None and self.panel.can_add_from_preview:
+            self.panel.on_thumbnail_add()
+            return "break"
         p, g = self.panel, self.geometry_data
         if not g or p.preview_after_id or p._is_loading_preview:
             return

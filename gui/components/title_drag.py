@@ -51,6 +51,8 @@ class TitleDrag:
                     return key
 
     def hover(self, event):
+        if not self.owner.geometry_data:
+            return
         c = self.canvas
         c.delete("title_focus")
         if self.owner.free.handle or self.owner.drag or self.active:

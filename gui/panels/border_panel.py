@@ -441,6 +441,11 @@ class BorderPanel:
         inset = min(px(c, 24), w//12, h//12) if ":" not in self.target_ratio_var.get() else 0
         return w - 2 * inset, h - 2 * inset
 
+    @property
+    def can_add_from_preview(self):
+        return (not self.current_image_path and self._current_preview_pil is None
+                and not self._is_loading_preview and not self._preview_error_msg)
+
     def redraw_preview(self, prepared=None):
         """EN: Redraw the preview canvas / CN: 重绘预览画布"""
         if getattr(self, 'preview_canvas', None) is None: return
@@ -470,11 +475,14 @@ class BorderPanel:
         else:
             c.delete("all")
             self._display_key = None
-            txt = "点击下方 ＋ 添加照片" if self.lang == "zh" else "Use + below to add photos"
-            if getattr(self, '_is_loading_preview', False):
-                txt = "正在生成预览..." if self.lang == "zh" else "Rendering preview..."
-            elif getattr(self, '_preview_error_msg', None):
+            empty = self.can_add_from_preview
+            c.configure(cursor="hand2" if empty else "arrow")
+            if empty:
+                txt = "点击此处或下方 ＋ 添加照片" if self.lang == "zh" else "Click here or use + below to add photos"
+            elif self._preview_error_msg:
                 txt = self._preview_error_msg
+            else:
+                txt = "正在生成预览..." if self.lang == "zh" else "Rendering preview..."
             self.preview_canvas.create_text(w//2, h//2, text=txt, width=w-24, fill=palette.MUTED, anchor="center")
 
     def on_preview_resize(self, event):

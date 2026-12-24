@@ -212,7 +212,28 @@ class GuiTests(unittest.TestCase):
             panel.film_controls.remove.invoke()
         self.assertNotIn("G2 kit", ctrl.get_metadata_presets())
         self.assertNotIn(("Film 23", "Film 23"), window.contact_panel.film_list)
-        self.assertFalse(errors)
+        def click_preview(x, y, tick):
+            canvas.event_generate("<Motion>", x=x, y=y)
+            canvas.event_generate("<Button-1>", x=x, y=y, time=tick)
+            canvas.event_generate("<ButtonRelease-1>", x=x, y=y, time=tick+20)
+            root.update()
+
+        with patch("tkinter.filedialog.askopenfilenames", side_effect=[(), (a, b)]) as choose:
+            click_preview(5, 5, 9000)
+            choose.assert_not_called()
+            for path in list(panel.controller.state.get_paths()):
+                panel.on_thumbnail_delete(path)
+            root.update()
+            click_preview(canvas.winfo_width()//2, canvas.winfo_height()//2, 10000)
+            choose.assert_called_once()
+            self.assertEqual(str(canvas.cget("cursor")), "hand2")
+            self.assertIsNone(panel.current_image_path)
+            click_preview(15, 15, 11000)
+            self.assertEqual(choose.call_count, 2)
+            self.assertEqual(list(panel.controller.state.get_paths()), [a, b])
+            wait_for(lambda: panel._current_preview_pil is not None)
+            self.assertNotEqual(str(canvas.cget("cursor")), "hand2")
+            self.assertFalse(errors)
 
     def check_title_drag(self, panel, wait_for, a, b):
         titles = panel.composer.titles
