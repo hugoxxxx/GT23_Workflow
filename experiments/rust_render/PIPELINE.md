@@ -40,8 +40,8 @@ Rust 单任务组 5 张图的分段中位数为解码 1.020 s，ICC 转换 0.341
 $lab = "experiments/rust_render"
 $env:PYTHONPATH = "$PWD;$env:PYTHONPATH"
 $env:RUSTFLAGS = "-Lnative=$env:CONDA_PREFIX/Library/lib"
-cargo build --manifest-path "$lab/Cargo.toml" --target-dir "$lab/target" --release --locked --offline --features pipeline
-Copy-Item "$lab/target/release/gt23_lab.dll" "$lab/pipeline.dll" -Force
+cargo build --manifest-path "native/Cargo.toml" --target-dir "$lab/target" --release --locked --offline --features pipeline
+Copy-Item "$lab/target/release/gt23_render.dll" "$lab/pipeline.dll" -Force
 python -B "$lab/verify_pipeline.py"
 python -B "$lab/pipeline.py"
 $env:GT23_FIRST_ONLY = "1"

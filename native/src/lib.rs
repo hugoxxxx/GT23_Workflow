@@ -1,4 +1,4 @@
-//! GT23 experimental image kernels. Packed row-major pixels, no ownership transfer.
+//! GT23 image kernels. Packed row-major pixels, no ownership transfer.
 use std::{f64::consts::PI, slice, thread};
 
 const LIMIT: usize = 85_000_000;

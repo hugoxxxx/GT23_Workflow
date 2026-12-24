@@ -30,6 +30,10 @@ hiddenimports = ["piexif", "PIL.AvifImagePlugin", "PIL.WebPImagePlugin", "pillow
 # CN: 显式包含 python311.dll，防止出现“无法加载 Python DLL”的报错
 root = os.getenv("CONDA_PREFIX", sys.base_prefix)
 binary_overrides = []
+if os.environ.get("GT23_BUILD_NATIVE") == "1":
+    for dll in ("gt23_render.dll", "turbojpeg.dll", "lcms2.dll"):
+        binary_overrides.append((os.path.join("build", "native", dll), "native"))
+    datas.append(("native/notices", "native/notices"))
 cairo = os.path.join(root, "Library", "bin", "cairo.dll")
 if os.path.isfile(cairo):
     binary_overrides.append((cairo, "."))

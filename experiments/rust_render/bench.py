@@ -28,6 +28,7 @@ def peak():
 
 
 def worker(mode, theme, root):
+    os.environ["GT23_DISABLE_NATIVE"] = "1"  # Keep the Pillow baseline independent.
     if theme == "prefetch":
         from core.io import batch_reader
         batch_reader.available_memory = lambda: batch_reader.MIN_FREE_BYTES

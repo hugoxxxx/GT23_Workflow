@@ -168,6 +168,24 @@ def main():
                 with Image.open(os.path.join(folder, result)) as check:
                     if check.format != "JPEG" or check.getexif() or not check.info.get("icc_profile"):
                         raise RuntimeError(f"分享导出失败 {suffix}")
+            if os.getenv("GT23_REQUIRE_NATIVE") == "1":
+                from pathlib import Path
+                from core.io.saver import SRGB
+                from gui.controllers.border_controller import BorderController
+
+                source = Path(folder) / "native.jpg"
+                Image.new("RGB", (4600, 1600), "teal").save(source, icc_profile=SRGB)
+                reports = []
+                probe = BorderController(complete_callback=reports.append)
+                try:
+                    reference, _ = probe._render(str(source), {}, folder, [], 0, 1, (0, 1))
+                    dest = Path(folder) / "native"
+                    probe.run_batch(dest, {}, [], ([str(source)], {}))
+                    if (reports[-1]["accelerated"] != 1 or
+                            (dest / reference).read_bytes() != (Path(folder) / reference).read_bytes()):
+                        raise RuntimeError("Rust JPEG 自检失败")
+                finally:
+                    probe.preview_pool.shutdown()
             preview, report = controller._render(path, cfg, None, [], 0, 1, (0, 1))
             name, _ = controller._render(path, cfg, folder, [], 0, 1, (0, 1))
             with Image.open(os.path.join(folder, name)) as out:

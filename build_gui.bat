@@ -42,6 +42,11 @@ if errorlevel 1 (
     exit /b 1
 )
 
+if /i "%~1"=="--native" set "GT23_BUILD_NATIVE=1"
+if "%GT23_BUILD_NATIVE%"=="1" (
+    python native\build.py
+    if errorlevel 1 exit /b 1
+)
 echo [*] Building with PyInstaller...
 set "VERSION="
 for /f %%v in ('python -c "import version;print(version.get_version_string())"') do set "VERSION=%%v"

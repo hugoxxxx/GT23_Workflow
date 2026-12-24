@@ -12,6 +12,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from core.io import native_export, saver
 from core.io.batch_reader import BatchReader
 from core.io.photos import EXTENSIONS
 from core.metadata import MetadataHandler
@@ -168,8 +169,7 @@ class BorderController:
             raise ValueError(f"{key} 数值无效 · {val}") from exc
         return val
 
-    def _render(self, path, cfg, output, film_list, index, count, span, *, source_img=None):
-        """预览与导出共用参数解析，界面只传原始设置。"""
+    def _render_data(self, path, cfg, film_list):
         if cfg.get("_auto_layout"):
             cfg = {**cfg, **(self.get_layout_from_aspect(path) or {})}
         mode = cfg.get("mode", "film")
@@ -203,6 +203,13 @@ class BorderController:
                     val = self._exposure_value(key, val)
                 data[aliases.get(key, key)] = val
         theme = self.resolve_theme(cfg.get("theme", "light"))
+        return cfg, data, theme
+
+    def _render(self, path, cfg, output, film_list, index, count, span, *, source_img=None):
+        """预览与导出共用参数解析，界面只传原始设置。"""
+        cfg, data, theme = self._render_data(path, cfg, film_list)
+        edge = data["export_edge"]
+        mode = cfg.get("mode", "film")
         prefix = f"{index+1:03}_" if theme in ("macaron", "rainbow", "sakura") else ""
         image, report = self.renderer.process_image(
             path, data, output, target_long_edge=edge if output else 1200, source_img=source_img,
@@ -250,20 +257,51 @@ class BorderController:
             series = any(self.resolve_theme(configs.get(path, {}).get("theme", global_cfg.get("theme")))
                          in ("rainbow", "sakura", "macaron") for path in files)
             spans = self._spans(files, configs) if series else repeat((0, 1))
+
+            def settings(path):
+                cfg = {**global_cfg, **configs.get(path, {})}
+                if global_cfg.get("exif_global"):
+                    cfg["exif"] = global_cfg.get("exif", {})
+                return cfg
+
+            def candidate(cfg):
+                return native_export.eligible(cfg) and self.resolve_theme(cfg.get("theme", "light")) == "light"
+
+            def prepare_index(index):
+                path = files[index]
+                cfg = settings(path)
+                if not candidate(cfg):
+                    return None
+                cfg, data, theme = self._render_data(path, cfg, film_list)
+                if theme != "light" or not native_export.eligible(cfg):
+                    return None
+                job = native_export.prepare(self.renderer, path, data, cfg, index)
+                return (job, data["quality"]) if job is not None else None
+
             with BatchReader(files, configs, global_cfg) as reader:
+                native = native_export.NativeQueue(reader, prepare_index, lambda: self.stop_requested)
+                accelerated = 0
                 for i, (path, span) in enumerate(zip(files, spans)):
                     if self.stop_requested:
                         break
                     try:
-                        with reader.source(i) as source:
-                            if self.stop_requested:
-                                break
-                            cfg = {**global_cfg, **configs.get(path, {})}
-                            if global_cfg.get("exif_global"):
-                                cfg["exif"] = global_cfg.get("exif", {})
-                            name, _ = self._render(path, cfg, output_dir, film_list, i, total,
-                                                   span, source_img=source)
-                            saved.append(name)
+                        payload = native.take(i)
+                        if self.stop_requested:
+                            break
+                        if payload is not None:
+                            dest = saver.export_path(output_dir, path)
+                            name, _ = saver.save_encoded_jpeg(payload, dest)
+                            accelerated += 1
+                        else:
+                            skip = None
+                            if native.encode and i + 1 < total and candidate(settings(files[i + 1])):
+                                skip = native_export.supported_image
+                            with reader.source(i, allow_prefetch=native.next_job is None, skip_next=skip) as source:
+                                if self.stop_requested:
+                                    break
+                                name, _ = self._render(path, settings(path), output_dir, film_list, i,
+                                                       total, span, source_img=source)
+                        saved.append(name)
                     except Exception as exc:
                         errors.append(f"{os.path.basename(path)} · {exc}")
                         self.log(errors[-1])
@@ -271,6 +309,7 @@ class BorderController:
                         self.progress_callback(i + 1, total, os.path.basename(path))
             if self.complete_callback:
                 self.complete_callback(dict(success=len(saved) == total, processed=len(saved),
+                                            accelerated=accelerated,
                                             total=total, errors=errors, output_dir=output_dir,
                                             cancelled=len(saved) + len(errors) < total))
         except Exception as exc:

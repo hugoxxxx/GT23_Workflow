@@ -1,4 +1,4 @@
-//! Windows x64 benchmark only. Classic light, normal orientation, 4:4:4 JPEG.
+//! Windows x64. Classic light, normal orientation, 4:4:4 JPEG.
 use super::{resize_rgb, shadow_alpha, valid};
 use std::{ffi::c_void, ptr, slice, thread, time::Instant};
 type H = *mut c_void;
@@ -107,10 +107,11 @@ fn mark(start: &mut Instant) -> f64 {
     *start = Instant::now();
     t
 }
-unsafe fn render(j: &mut Job) -> Result<(), i32> {
+unsafe fn render(j: &mut Job, quality: i32) -> Result<(), i32> {
     let mut t = Instant::now();
     let (w, h, ow, oh, cw, ch, x, y) = (j.w, j.h, j.ow, j.oh, j.cw, j.ch, j.x, j.y);
-    if !valid(w, h)
+    if !(1..=100).contains(&quality)
+        || !valid(w, h)
         || !valid(ow, oh)
         || !valid(cw, ch)
         || !valid(cw + 80, ch + 80)
@@ -131,7 +132,8 @@ unsafe fn render(j: &mut Job) -> Result<(), i32> {
         return Err(2);
     }
     let d = codec(1)?;
-    if tj3DecompressHeader(d.0, j.jpeg, j.len) != 0
+    if tj3Set(d.0, 0, 1) != 0
+        || tj3DecompressHeader(d.0, j.jpeg, j.len) != 0
         || tj3Get(d.0, 5) != w as i32
         || tj3Get(d.0, 6) != h as i32
     {
@@ -145,13 +147,14 @@ unsafe fn render(j: &mut Job) -> Result<(), i32> {
     j.ms[0] = mark(&mut t);
     let src = slice::from_raw_parts(j.icc, j.icc_len);
     let dst = slice::from_raw_parts(j.srgb, j.srgb_len);
-    let ok = thread::scope(|s| {
-        let workers: Vec<_> = rgb
-            .chunks_mut(h.div_ceil(6) * w * 3)
-            .map(|part| s.spawn(move || color(part, src, dst)))
-            .collect();
-        workers.into_iter().all(|p| p.join().unwrap_or(false))
-    });
+    let ok = src.is_empty()
+        || thread::scope(|s| {
+            let workers: Vec<_> = rgb
+                .chunks_mut(h.div_ceil(6) * w * 3)
+                .map(|part| s.spawn(move || color(part, src, dst)))
+                .collect();
+            workers.into_iter().all(|p| p.join().unwrap_or(false))
+        });
     if !ok {
         return Err(5);
     }
@@ -206,7 +209,7 @@ unsafe fn render(j: &mut Job) -> Result<(), i32> {
     let c = codec(0)?;
     let mut buf = ptr::null_mut();
     let mut n = 0;
-    if tj3Set(c.0, 3, 95) != 0 || tj3Set(c.0, 4, 0) != 0 {
+    if tj3Set(c.0, 3, quality) != 0 || tj3Set(c.0, 4, 0) != 0 {
         return Err(8);
     }
     let rc = tj3Compress8(
@@ -237,9 +240,11 @@ unsafe fn render(j: &mut Job) -> Result<(), i32> {
         pos += data.len()
     };
     append(&enc[..20]);
-    append(&[255, 225]);
-    append(&((j.exif_len + 2) as u16).to_be_bytes());
-    append(slice::from_raw_parts(j.exif, j.exif_len));
+    if j.exif_len != 0 {
+        append(&[255, 225]);
+        append(&((j.exif_len + 2) as u16).to_be_bytes());
+        append(slice::from_raw_parts(j.exif, j.exif_len));
+    }
     append(&[255, 226]);
     append(&((dst.len() + 16) as u16).to_be_bytes());
     append(b"ICC_PROFILE\0\x01\x01");
@@ -254,11 +259,20 @@ unsafe fn render(j: &mut Job) -> Result<(), i32> {
 /// Exclusive job, live immutable inputs and disjoint writable output for their declared lengths.
 #[no_mangle]
 pub unsafe extern "C" fn light_jpeg(job: *mut Job) -> i32 {
-    if job.is_null() {
+    gt23_light_v1(job, std::mem::size_of::<Job>(), 95)
+}
+
+/// # Safety
+/// job points to a live exclusive Job, with disjoint input and output buffers.
+#[no_mangle]
+pub unsafe extern "C" fn gt23_light_v1(job: *mut Job, size: usize, quality: i32) -> i32 {
+    if job.is_null() || size != std::mem::size_of::<Job>() {
         return -1;
     }
-    match render(&mut *job) {
-        Ok(()) => 0,
-        Err(e) => e,
+    (*job).written = 0;
+    match std::panic::catch_unwind(|| render(&mut *job, quality)) {
+        Ok(Ok(())) => 0,
+        Ok(Err(e)) => e,
+        Err(_) => -2,
     }
 }

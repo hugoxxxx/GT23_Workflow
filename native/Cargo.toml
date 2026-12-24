@@ -1,5 +1,5 @@
 [package]
-name = "gt23_lab"
+name = "gt23_render"
 version = "0.1.0"
 edition = "2021"
 publish = false

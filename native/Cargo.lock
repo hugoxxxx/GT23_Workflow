@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "gt23_lab"
+name = "gt23_render"
 version = "0.1.0"

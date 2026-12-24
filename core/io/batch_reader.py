@@ -33,18 +33,18 @@ def available_memory():
     return 0
 
 
-def _signature(path):
+def signature(path):
     stat = os.stat(path)
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
-def _read(path, edge, rotation):
+def _read(path, edge, rotation, skip=None):
     if not isinstance(edge, (int, float)) or not 0 < edge <= 4500:
         return None
     try:
-        stamp = _signature(path)
+        stamp = signature(path)
         with Image.open(path) as src:
-            if src.format != "JPEG" or src.width * src.height > 50_000_000:
+            if src.format != "JPEG" or src.width * src.height > 50_000_000 or (skip and skip(src)):
                 return None
         img, _ = ImageLoader.load_and_preprocess(path, edge, rotation, edge)
         return stamp, img
@@ -59,7 +59,7 @@ class BatchReader:
         self.configs = configs
         self.defaults = defaults
         self.pending = None
-        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prefetch")
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="export")
 
     def _args(self, index):
         path = self.paths[index]
@@ -74,10 +74,18 @@ class BatchReader:
         self.pool.shutdown(wait=True, cancel_futures=True)
         self.pending = None
 
-    @contextmanager
-    def source(self, index):
+    def has_prepared_image(self):
+        """Clear deferred or failed prefetch jobs before changing backend."""
         future, self.pending = self.pending, None
-        more = index + 1 < len(self.paths)
+        if future is None or future.result() is None:
+            return False
+        self.pending = future
+        return True
+
+    @contextmanager
+    def source(self, index, *, allow_prefetch=True, skip_next=None):
+        future, self.pending = self.pending, None
+        more = allow_prefetch and index + 1 < len(self.paths)
         prepared = future.result() if future is not None else None
         if future is None and more and available_memory() >= MIN_FREE_BYTES:
             prepared = _read(*self._args(index))
@@ -86,9 +94,9 @@ class BatchReader:
             return
         stamp, image = prepared
         with image:
-            if stamp != _signature(self.paths[index]):
+            if stamp != signature(self.paths[index]):
                 yield None
                 return
             if more and available_memory() >= MIN_FREE_BYTES:
-                self.pending = self.pool.submit(_read, *self._args(index + 1))
+                self.pending = self.pool.submit(_read, *self._args(index + 1), skip_next)
             yield image

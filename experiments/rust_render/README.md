@@ -53,8 +53,8 @@ PyInstaller 6.18.0 使用同一份打包配置副本，分别打入启动计时�
 ```powershell
 $env:PYTHONPATH = "$PWD;$env:PYTHONPATH"
 $lab = "experiments/rust_render"
-cargo build --manifest-path "$lab/Cargo.toml" --target-dir "$lab/target" --release --locked --offline
-Copy-Item "$lab/target/release/gt23_lab.dll" $lab -Force
+cargo build --manifest-path "native/Cargo.toml" --target-dir "$lab/target" --release --locked --offline
+Copy-Item "$lab/target/release/gt23_render.dll" "$lab/gt23_lab.dll" -Force
 python -B "$lab/verify.py"
 python -B "$lab/bench.py"
 python -B "$lab/bench.py" --batch

@@ -17,7 +17,7 @@ except ImportError:
 
 from .io.image_loader import ImageLoader
 from .io.exif_editor import ExifEditor
-from .io.saver import ImageSaver
+from .io.saver import ImageSaver, export_path
 from .utils.path import resolve_path
 from .utils.bootstrapper import bootstrap_logos, bootstrap_fonts
 from .typography.font_resolver import FontResolver
@@ -234,10 +234,7 @@ class FilmRenderer:
             return final_output
             
         if output_dir:
-            save_name = f'{output_prefix}GT_{os.path.basename(img_path)}'
-            if not save_name.lower().endswith('.jpg'): 
-                save_name = os.path.splitext(save_name)[0] + '.jpg'
-            save_path = os.path.join(output_dir, save_name)
+            save_path = export_path(output_dir, img_path, output_prefix)
             data = ctx["data"]
             exif_bytes = ExifEditor.build_exif_bytes(img_path, data) if data.get("keep_exif", True) else b""
             out_name, _ = ImageSaver.flatten_and_save(

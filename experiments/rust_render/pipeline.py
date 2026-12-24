@@ -84,6 +84,7 @@ def inputs(folder):
 
 
 def worker(root, mode):
+    os.environ["GT23_DISABLE_NATIVE"] = "1"  # Keep the Pillow baseline independent.
     paths = inputs(root / "roll" if os.getenv("GT23_ROLL") == "1" else Path("photos_in"))
     if os.getenv("GT23_FIRST_ONLY") == "1":
         paths = paths[:1]
