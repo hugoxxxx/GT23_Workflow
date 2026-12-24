@@ -244,3 +244,6 @@ pub unsafe extern "C" fn shadow_alpha(
     });
     0
 }
+
+#[cfg(feature = "pipeline")]
+mod pipeline;
