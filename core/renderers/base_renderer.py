@@ -1,8 +1,9 @@
-from core.io.photos import open_photo
+from core.io import native_pixels
+from core.io.photos import DECODE_SLOTS, PHOTO_ERRORS, open_photo
 # core/renderers/base_renderer.py
 import os
 import sys
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 class BaseFilmRenderer:
     def __init__(self, font_path="consola.ttf", font_size=44, *, scale=1, photo_loader=open_photo):
@@ -140,3 +141,38 @@ class BaseFilmRenderer:
         exif_out = "  ".join(parts) if parts else None
         
         return date_out, exif_out
+    def frame(self, path, size, *, landscape=None, turn=90, fit=False, contain=False):
+        """Apply the same geometry to original photos and cached previews."""
+        def geometry(width, height):
+            rotate = ((landscape is True and height > width)
+                      or (landscape is False and width > height))
+            if not contain:
+                return size, turn if rotate else 0
+            # Preserve both rounding steps of the 6x6 template.
+            scale = size[1] / height
+            w, h = int(width * scale), int(height * scale)
+            if w > size[0]:
+                scale = size[0] / w
+                w, h = int(w * scale), int(h * scale)
+            return (max(1, w), max(1, h)), 0
+
+        if self.open_photo is open_photo and native_pixels.enabled():
+            try:
+                with DECODE_SLOTS, Image.open(path) as source:
+                    target, angle = geometry(*native_pixels.oriented_size(source))
+                    result = native_pixels.decode(source, target, angle, fit=fit)
+                    if result is not None:
+                        return result
+            except PHOTO_ERRORS:
+                # open_photo translates errors so the page can reflow around bad files.
+                pass
+
+        with self.open_photo(path) as image:
+            target, angle = geometry(*image.size)
+            if angle:
+                image = image.rotate(-angle, expand=True)
+            if self.open_photo is open_photo:
+                return native_pixels.resize(image, target, fit=fit)
+            if fit:
+                return ImageOps.fit(image, target, method=Image.Resampling.LANCZOS)
+            return image.resize(target, Image.Resampling.LANCZOS)

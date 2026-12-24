@@ -2,6 +2,7 @@ import time
 
 from PIL import Image
 
+from . import native_pixels
 from .photos import DECODE_SLOTS, share_rgb
 
 
@@ -35,6 +36,14 @@ class ImageLoader:
                                            max(1, round(original_h * export_edge / long_edge)))
                 if target_long_edge and target_long_edge <= 1200 and source.format == "JPEG":
                     source.draft(source.mode, (target_long_edge * 2, target_long_edge * 2))
+                size = (max(1, round(original_w * ratio)), max(1, round(original_h * ratio)))
+                preview = target_long_edge and target_long_edge <= 1200
+                if not preview:
+                    native = native_pixels.decode(source, size, manual_rotation)
+                    if native is not None:
+                        timings.update(load_rotate=time.perf_counter() - t_start, resize=0.0,
+                                       native_pixels=True)
+                        return native, timings
                 img = share_rgb(source)
 
             # 4. EN: Apply manual rotation (0, 90, 180, 270) / CN: 应用手动旋转
@@ -47,9 +56,8 @@ class ImageLoader:
 
             # 6. EN: Smart Resize / CN: 智能缩放
             t_resize_start = time.perf_counter()
-            size = (max(1, round(original_w * ratio)), max(1, round(original_h * ratio)))
             if img.size != size:
-                img = img.resize(size, Image.Resampling.BILINEAR if target_long_edge and target_long_edge <= 1200 else Image.Resampling.LANCZOS)
+                img = img.resize(size, Image.Resampling.BILINEAR) if preview else native_pixels.resize(img, size)
             timings['resize'] = time.perf_counter() - t_resize_start
 
         return img, timings

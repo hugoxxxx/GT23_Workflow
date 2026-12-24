@@ -174,8 +174,5 @@ class Renderer67(BaseFilmRenderer):
     def _paste_photo(self, canvas, path, x, y, w, h, force_landscape=False):
         # EN: Helper method to paste and resize photo with optional landscape forcing
         # CN: 辅助方法：粘贴并调整照片大小，支持强制横向
-        with self.open_photo(path) as img:
-            img_w, img_h = img.size
-            if force_landscape and img_h > img_w: img = img.rotate(-90, expand=True)
-            img = img.resize((w, h), Image.Resampling.LANCZOS)
+        with self.frame(path, (w, h), landscape=True if force_landscape else None) as img:
             canvas.paste(img, (int(x), int(y)))

@@ -5,13 +5,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 import logging
 import os
-from pathlib import Path
-import sys
 
 from PIL import Image
 
 from . import batch_reader, saver
 from .exif_editor import ExifEditor
+from .native_pixels import library
 from .photos import DECODE_SLOTS
 from ..layout.calculator import LayoutCalculator
 
@@ -30,15 +29,12 @@ class _Job(c.Structure):
 
 @lru_cache(maxsize=1)
 def _load():
-    if sys.platform != "win32" or c.sizeof(c.c_void_p) != 8:
-        return None
-    root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2] / "build"
-    path = root / "native" / "gt23_render.dll"
-    if not path.is_file():
+    dll = library()
+    if dll is None:
         return None
     try:
-        encode = c.CDLL(str(path)).gt23_light_v1
-        encode.argtypes = [c.POINTER(_Job), N, c.c_int]
+        encode = dll.gt23_light_v2
+        encode.argtypes = [c.POINTER(_Job), N, c.c_int, N]
         encode.restype = c.c_int
         return encode
     except (OSError, AttributeError):
@@ -51,7 +47,7 @@ def engine():
 
 
 def eligible(cfg):
-    return (cfg.get("export_edge", 4500) == 4500 and cfg.get("quality", 95) in (85, 90, 95, 100)
+    return (cfg.get("export_edge", 4500) in (2048, 3000, 4500) and cfg.get("quality", 95) in (85, 90, 95, 100)
             and not cfg.get("rotation") and not cfg.get("title_offsets")
             and cfg.get("framing", "fit") == "fit")
 
@@ -59,7 +55,7 @@ def eligible(cfg):
 def supported_image(im):
     w, h = im.size
     return (im.format == "JPEG" and im.mode == "RGB" and im.getexif().get(274, 1) == 1
-            and 4500 < max(w, h) <= 10000 and w * h <= 50_000_000)
+            and 2048 < max(w, h) <= 10000 and w * h <= 50_000_000)
 
 
 def prepare(renderer, path, data, cfg, index):
@@ -71,9 +67,13 @@ def prepare(renderer, path, data, cfg, index):
         if not supported_image(im):
             return None
         icc = im.info.get("icc_profile") or b""
-    scale = 4500 / max(w, h)
+    edge = data["export_edge"]
+    if edge >= max(w, h):
+        return None
+    margin = 2 * round(40 * edge / 4500)
+    scale = edge / max(w, h)
     ow, oh = max(1, round(w * scale)), max(1, round(h * scale))
-    data = dict(data, _output_photo=(ow, oh), _shadow=80, _editable_titles=False,
+    data = dict(data, _output_photo=(ow, oh), _shadow=margin, _editable_titles=False,
                 use_lens_branding=cfg.get("branding", True))
     ctx = renderer._prepare_context(path, data, "light", index % 9)
     layout = LayoutCalculator.calculate_layout(
@@ -81,11 +81,11 @@ def prepare(renderer, path, data, cfg, index):
         cfg.get("h_offset", 0), cfg.get("v_offset", 0), font_resolver=renderer.font_resolver)
     cw, ch = layout["new_w"], layout["new_h"]
     x, y = layout["side_pad_left"], layout["top_pad"]
-    if (layout["geometry"]["crop"] or ctx["is_sprocket"] or layout["geometry"]["shadow"] != 80
-            or min(x, y) < 1 or x+ow >= cw or y+oh >= ch or (cw+80)*(ch+80) > 32_000_000
+    if (layout["geometry"]["crop"] or ctx["is_sprocket"] or layout["geometry"]["shadow"] != margin
+            or min(x, y) < 1 or x+ow >= cw or y+oh >= ch or (cw+margin)*(ch+margin) > 32_000_000
             or ctx["colors"][0] != (255, 255, 255) or ctx["colors"][3] != (238, 238, 238)):
         return None
-    ctx["shadow"] = 80
+    ctx["shadow"] = margin
     canvas = Image.new("RGB", (cw, ch), "white")
     start = y + oh + 1
     if cfg.get("mode") != "pure" and layout["bottom_splice"] > 0:
@@ -112,7 +112,7 @@ def encode_job(encode, job, quality):
     job.out = c.addressof(c.c_ubyte.from_buffer(buf))
     job.cap = CAP
     with DECODE_SLOTS:
-        rc = encode(c.byref(job), c.sizeof(job), quality)
+        rc = encode(c.byref(job), c.sizeof(job), quality, 2 * round(40 * max(job.ow, job.oh) / 4500))
     if (rc or not 4 <= job.written <= CAP or buf[:2] != b"\xff\xd8"
             or buf[job.written-2:job.written] != b"\xff\xd9"):
         LOG.debug("原生导出回退 Pillow，状态码 %s", rc)

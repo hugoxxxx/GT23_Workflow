@@ -207,12 +207,7 @@ class Renderer135(BaseFilmRenderer):
     def _paste_photo_auto_rotate(self, canvas, path, x, y, w, h):
         # EN: Helper method to paste and resize photo with auto rotation
         # CN: 辅助方法：粘贴并调整照片大小，自动旋转
-        with self.open_photo(path) as img:
-            # EN: If portrait orientation, rotate to landscape
-            # CN: 如果是竖向，旋转为横向
-            if img.height > img.width:
-                img = img.rotate(-90, expand=True)
-            img = img.resize((w, h), Image.Resampling.LANCZOS)
+        with self.frame(path, (w, h), landscape=True) as img:
             canvas.paste(img, (int(x), int(y)))
 
     def _draw_single_glowing_text(self, canvas, text, pos, font, color):

@@ -107,14 +107,18 @@ fn mark(start: &mut Instant) -> f64 {
     *start = Instant::now();
     t
 }
-unsafe fn render(j: &mut Job, quality: i32) -> Result<(), i32> {
+unsafe fn render(j: &mut Job, quality: i32, margin: usize) -> Result<(), i32> {
+    if margin == 0 || margin > 256 || margin % 2 != 0 {
+        return Err(2);
+    }
+    let pad = margin / 2;
     let mut t = Instant::now();
     let (w, h, ow, oh, cw, ch, x, y) = (j.w, j.h, j.ow, j.oh, j.cw, j.ch, j.x, j.y);
     if !(1..=100).contains(&quality)
         || !valid(w, h)
         || !valid(ow, oh)
         || !valid(cw, ch)
-        || !valid(cw + 80, ch + 80)
+        || !valid(cw + margin, ch + margin)
         || x == 0
         || y == 0
         || x >= cw
@@ -131,34 +135,15 @@ unsafe fn render(j: &mut Job, quality: i32) -> Result<(), i32> {
     {
         return Err(2);
     }
-    let d = codec(1)?;
-    if tj3Set(d.0, 0, 1) != 0
-        || tj3DecompressHeader(d.0, j.jpeg, j.len) != 0
-        || tj3Get(d.0, 5) != w as i32
-        || tj3Get(d.0, 6) != h as i32
-    {
-        return Err(3);
-    }
-    let mut rgb = vec![0; w * h * 3];
-    if tj3Decompress8(d.0, j.jpeg, j.len, rgb.as_mut_ptr(), 0, 0) != 0 {
-        return Err(4);
-    }
-    drop(d);
-    j.ms[0] = mark(&mut t);
-    let src = slice::from_raw_parts(j.icc, j.icc_len);
     let dst = slice::from_raw_parts(j.srgb, j.srgb_len);
-    let ok = src.is_empty()
-        || thread::scope(|s| {
-            let workers: Vec<_> = rgb
-                .chunks_mut(h.div_ceil(6) * w * 3)
-                .map(|part| s.spawn(move || color(part, src, dst)))
-                .collect();
-            workers.into_iter().all(|p| p.join().unwrap_or(false))
-        });
-    if !ok {
-        return Err(5);
-    }
-    j.ms[1] = mark(&mut t);
+    let rgb = decode(
+        slice::from_raw_parts(j.jpeg, j.len),
+        (w, h),
+        slice::from_raw_parts(j.icc, j.icc_len),
+        dst,
+        &mut t,
+        &mut j.ms,
+    )?;
     let mut photo = vec![0; ow * oh * 3];
     if resize_rgb(
         rgb.as_ptr(),
@@ -175,30 +160,38 @@ unsafe fn render(j: &mut Job, quality: i32) -> Result<(), i32> {
     }
     drop(rgb);
     j.ms[2] = mark(&mut t);
-    let (fw, fh) = (cw + 80, ch + 80);
+    let (fw, fh) = (cw + margin, ch + margin);
     let mut alpha = vec![0; fw * fh];
-    if shadow_alpha(alpha.as_mut_ptr(), alpha.len(), cw, ch, 80, 20.) != 0 {
+    if shadow_alpha(
+        alpha.as_mut_ptr(),
+        alpha.len(),
+        cw,
+        ch,
+        margin,
+        margin as f32 / 4.0,
+    ) != 0
+    {
         return Err(7);
     }
     let mut frame = vec![255; fw * fh * 3];
     let footer = slice::from_raw_parts(j.footer, j.footer_len);
     super::rows(&mut frame, fw * 3, |r, line| {
         let a = &alpha[r * fw..(r + 1) * fw];
-        for col in (0..40).chain(fw - 40..fw) {
+        for col in (0..pad).chain(fw - pad..fw) {
             line[col * 3..col * 3 + 3].fill(255 - a[col]);
         }
-        let inner = &mut line[120..120 + cw * 3];
-        if r < 40 || r >= fh - 40 {
-            for (px, &v) in inner.chunks_exact_mut(3).zip(&a[40..]) {
+        let inner = &mut line[3 * pad..3 * pad + cw * 3];
+        if r < pad || r >= fh - pad {
+            for (px, &v) in inner.chunks_exact_mut(3).zip(&a[pad..]) {
                 px.fill(255 - v)
             }
-        } else if r >= 40 + y + oh + 1 {
-            let off = (r - 40 - y - oh - 1) * cw * 3;
+        } else if r >= pad + y + oh + 1 {
+            let off = (r - pad - y - oh - 1) * cw * 3;
             inner.copy_from_slice(&footer[off..off + cw * 3])
-        } else if r >= 40 + y - 1 {
+        } else if r >= pad + y - 1 {
             inner[(x - 1) * 3..(x + ow + 1) * 3].fill(238);
-            if r >= 40 + y && r < 40 + y + oh {
-                let off = (r - 40 - y) * ow * 3;
+            if r >= pad + y && r < pad + y + oh {
+                let off = (r - pad - y) * ow * 3;
                 inner[x * 3..(x + ow) * 3].copy_from_slice(&photo[off..off + ow * 3]);
             }
         }
@@ -266,13 +259,62 @@ pub unsafe extern "C" fn light_jpeg(job: *mut Job) -> i32 {
 /// job points to a live exclusive Job, with disjoint input and output buffers.
 #[no_mangle]
 pub unsafe extern "C" fn gt23_light_v1(job: *mut Job, size: usize, quality: i32) -> i32 {
+    gt23_light_v2(job, size, quality, 80)
+}
+
+/// # Safety
+/// Same ownership rules as gt23_light_v1. Margin is the total shadow extension.
+#[no_mangle]
+pub unsafe extern "C" fn gt23_light_v2(
+    job: *mut Job,
+    size: usize,
+    quality: i32,
+    margin: usize,
+) -> i32 {
     if job.is_null() || size != std::mem::size_of::<Job>() {
         return -1;
     }
     (*job).written = 0;
-    match std::panic::catch_unwind(|| render(&mut *job, quality)) {
+    match std::panic::catch_unwind(|| render(&mut *job, quality, margin)) {
         Ok(Ok(())) => 0,
         Ok(Err(e)) => e,
         Err(_) => -2,
     }
+}
+
+pub(super) unsafe fn decode(
+    jpeg: &[u8],
+    (w, h): (usize, usize),
+    src: &[u8],
+    dst: &[u8],
+    t: &mut Instant,
+    ms: &mut [f64; 5],
+) -> Result<Vec<u8>, i32> {
+    let d = codec(1)?;
+    if tj3Set(d.0, 0, 1) != 0
+        || tj3DecompressHeader(d.0, jpeg.as_ptr(), jpeg.len()) != 0
+        || tj3Get(d.0, 5) != w as i32
+        || tj3Get(d.0, 6) != h as i32
+    {
+        return Err(3);
+    }
+    let mut rgb = vec![0; w * h * 3];
+    if tj3Decompress8(d.0, jpeg.as_ptr(), jpeg.len(), rgb.as_mut_ptr(), 0, 0) != 0 {
+        return Err(4);
+    }
+    drop(d);
+    ms[0] = mark(t);
+    let ok = src.is_empty()
+        || thread::scope(|s| {
+            let workers: Vec<_> = rgb
+                .chunks_mut(h.div_ceil(6) * w * 3)
+                .map(|part| s.spawn(move || color(part, src, dst)))
+                .collect();
+            workers.into_iter().all(|p| p.join().unwrap_or(false))
+        });
+    if !ok {
+        return Err(5);
+    }
+    ms[1] = mark(t);
+    Ok(rgb)
 }

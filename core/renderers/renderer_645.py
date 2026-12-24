@@ -259,8 +259,5 @@ class Renderer645(BaseFilmRenderer):
     def _paste_photo(self, canvas, path, x, y, w, h, rotate=False):
         # EN: Helper method to paste and resize photo with optional rotation
         # CN: 辅助方法：粘贴并调整照片大小，支持可选旋转
-        with self.open_photo(path) as img:
-            if rotate and img.height > img.width: img = img.rotate(90, expand=True)
-            if not rotate and img.width > img.height: img = img.rotate(90, expand=True)
-            img = img.resize((w, h), Image.Resampling.LANCZOS)
+        with self.frame(path, (w, h), landscape=bool(rotate), turn=-90) as img:
             canvas.paste(img, (int(x), int(y)))

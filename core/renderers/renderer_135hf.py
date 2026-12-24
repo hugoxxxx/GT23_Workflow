@@ -108,15 +108,7 @@ class Renderer135HF(Renderer135):
             # Paste Photo (Crop - don't stretch)
             # CN: 居中裁切 - 不进行缩放拉伸
             if img_paths[c]:
-                from PIL import ImageOps
-                with self.open_photo(img_paths[c]) as img:
-                    # EN: Force Portrait for the horizontal strip logic (will be rotated later in L-mode)
-                    # CN: 在水平条逻辑中强制竖向 (L模式下后续会整体旋转)
-                    if img.width > img.height:
-                        img = img.rotate(-90, expand=True)
-                    
-                    # EN: Center Crop to 18:24 / CN: 居中裁切为 18:24
-                    img = ImageOps.fit(img, (pw, ph), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+                with self.frame(img_paths[c], (pw, ph), landscape=False, fit=True) as img:
                     strip_canvas.paste(img, (int(curr_x), py))
             
             # Numbering (Top)

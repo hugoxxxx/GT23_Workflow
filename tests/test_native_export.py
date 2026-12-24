@@ -114,6 +114,17 @@ class HybridExportTests(unittest.TestCase):
             ref, _ = self.export("reference", cfg)
         self.assertTrue(out[0].read_bytes() == ref[0].read_bytes())
 
+    @unittest.skipUnless(native_export.engine(), "requires native engine")
+    def test_smaller_share_sizes(self):
+        for edge in (2048, 3000):
+            cfg = dict(export_edge=edge, quality=90, keep_exif=False)
+            with self.subTest(edge=edge):
+                actual, n = self.export(f"native-{edge}", cfg)
+                self.assertEqual(n, 1)
+                with patch.dict(os.environ, GT23_DISABLE_NATIVE="1"):
+                    ref, _ = self.export(f"pillow-{edge}", cfg)
+                self.assertTrue(actual[0].read_bytes() == ref[0].read_bytes())
+
     def test_unsupported_settings(self):
         for cfg in ({"rotation": 90}, {"export_edge": 0}, {"framing": "crop"},
                     {"title_offsets": {"main": (0, 0.1)}}, {"quality": 55}):

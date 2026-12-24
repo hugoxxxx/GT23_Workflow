@@ -91,16 +91,10 @@ class Renderer66(BaseFilmRenderer):
                 # EN: If photo exists, render it and related information
                 # CN: 如果有对应的照片，则绘制照片和相关信息
                 if idx < len(img_list):
-                    with self.open_photo(img_list[idx]) as img:
-                        img_w, img_h = img.size
-                        scale = frame_box_h / img_h
-                        new_w, new_h = int(img_w * scale), int(img_h * scale)
-                        if new_w > max_photo_w:
-                            scale = max_photo_w / new_w
-                            new_w, new_h = int(new_w * scale), int(new_h * scale)
-                        img_resized = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                        px = sx + (strip_w - new_w) // 2
-                        canvas.paste(img_resized, (int(px), int(curr_y)))
+                    with self.frame(img_list[idx], (max_photo_w, frame_box_h), contain=True) as img:
+                        new_h = img.height
+                        px = sx + (strip_w - img.width) // 2
+                        canvas.paste(img, (int(px), int(curr_y)))
 
                     # EN: Metadata extraction (focal length unit: mm lowercase)
                     # CN: 元数据 (焦距单位 mm 小写)

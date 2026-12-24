@@ -26,7 +26,10 @@ def build():
         shutil.copy2(LIB / "bin" / filename, OUT / filename)
     dll = OUT / "gt23_render.dll"
     shutil.copy2(target / "release" / dll.name, dll)
-    print("Validated", dll, ctypes.CDLL(str(dll)).gt23_light_v1)
+    engine = ctypes.CDLL(str(dll))
+    for name in ("gt23_light_v2", "gt23_pixels_v1"):
+        getattr(engine, name)
+    print("Validated", dll)
 
 
 if __name__ == "__main__":

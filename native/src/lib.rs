@@ -31,12 +31,12 @@ fn sinc(x: f64) -> f64 {
 
 const SHIFT: u32 = 22;
 const HALF: i32 = 1 << (SHIFT - 1);
-fn weights(input: usize, output: usize) -> Vec<(usize, Vec<i32>)> {
-    let scale = input as f64 / output as f64;
+fn weights(input: usize, output: usize, lo: f32, hi: f32) -> Vec<(usize, Vec<i32>)> {
+    let scale = (hi - lo) as f64 / output as f64;
     let step = scale.max(1.0);
     (0..output)
         .map(|i| {
-            let center = (i as f64 + 0.5) * scale;
+            let center = lo as f64 + (i as f64 + 0.5) * scale;
             let a = (center - 3.0 * step + 0.5) as usize;
             let b = ((center + 3.0 * step + 0.5) as usize).min(input);
             let ws: Vec<_> = (a..b)
@@ -89,8 +89,19 @@ pub unsafe extern "C" fn resize_rgb(
     }
     let src = slice::from_raw_parts(src, len);
     let dst = slice::from_raw_parts_mut(dst, cap);
-    let wx = weights(w, ow);
-    let wy = weights(h, oh);
+    resample(src, (w, h), dst, (ow, oh), [0., 0., w as f32, h as f32]);
+    0
+}
+
+fn resample(
+    src: &[u8],
+    (w, h): (usize, usize),
+    dst: &mut [u8],
+    (ow, oh): (usize, usize),
+    bounds: [f32; 4],
+) {
+    let wx = weights(w, ow, bounds[0], bounds[2]);
+    let wy = weights(h, oh, bounds[1], bounds[3]);
     let stride = ow * 3;
     let mut tmp = vec![0u8; stride * h];
     rows(&mut tmp, stride, |y, row| {
@@ -122,7 +133,6 @@ pub unsafe extern "C" fn resize_rgb(
             }
         }
     });
-    0
 }
 
 /// # Safety
@@ -247,3 +257,5 @@ pub unsafe extern "C" fn shadow_alpha(
 
 #[cfg(feature = "pipeline")]
 mod pipeline;
+#[cfg(feature = "pipeline")]
+mod pixels;

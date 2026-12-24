@@ -171,6 +171,7 @@ def main():
             if os.getenv("GT23_REQUIRE_NATIVE") == "1":
                 from pathlib import Path
                 from core.io.saver import SRGB
+                from core.io import native_pixels
                 from gui.controllers.border_controller import BorderController
 
                 source = Path(folder) / "native.jpg"
@@ -178,7 +179,19 @@ def main():
                 reports = []
                 probe = BorderController(complete_callback=reports.append)
                 try:
-                    reference, _ = probe._render(str(source), {}, folder, [], 0, 1, (0, 1))
+                    previous = os.environ.get("GT23_DISABLE_NATIVE")
+                    os.environ["GT23_DISABLE_NATIVE"] = "1"
+                    try:
+                        reference, _ = probe._render(str(source), {}, folder, [], 0, 1, (0, 1))
+                    finally:
+                        if previous is None:
+                            os.environ.pop("GT23_DISABLE_NATIVE", None)
+                        else:
+                            os.environ["GT23_DISABLE_NATIVE"] = previous
+                    with Image.open(source) as sample:
+                        slot = native_pixels.decode(sample, (180, 240), 90, fit=True)
+                        if slot is None or slot.getpixel((90, 120)) != sample.getpixel((0, 0)):
+                            raise RuntimeError("Rust 索引自检失败")
                     dest = Path(folder) / "native"
                     probe.run_batch(dest, {}, [], ([str(source)], {}))
                     if (reports[-1]["accelerated"] != 1 or
