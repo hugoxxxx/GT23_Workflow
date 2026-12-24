@@ -128,9 +128,3 @@ class Renderer135HF(Renderer135):
             if img_paths[c]:
                 p_data = meta.get_data(img_paths[c])
                 self._draw_glowing_data_back(strip_canvas, p_data, curr_x, py, pw, ph, color, date_font, exif_font, px_per_mm, show_date=show_date, show_exif=show_exif)
-
-    def _draw_single_glowing_text(self, canvas, text, pos, font, color):
-        draw = ImageDraw.Draw(canvas)
-        glow_color = (color[0], color[1], color[2], 75)
-        draw.text((pos[0]+1, pos[1]+1), text, font=font, fill=glow_color)
-        draw.text(pos, text, font=font, fill=color)

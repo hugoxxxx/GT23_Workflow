@@ -19,6 +19,7 @@ from tkinter import filedialog, messagebox, scrolledtext
 import ttkbootstrap as ttk
 from ttkbootstrap.constants import *
 
+from apps.contact_preview import PreviewCache
 from core.io.photos import EXTENSIONS
 from core.metadata import MetadataHandler
 from gui import palette
@@ -47,6 +48,7 @@ class ContactPanel:
         self.lang = lang  # EN: Use provided language / CN: 使用传入的语言
         self.meta = MetadataHandler()  # EN: Initialize metadata handler / CN: 初始化元数据处理器
         self.setup_ui()
+        self._preview_cache = PreviewCache()
         self._preview_timer = None
         self._waiting_page = None
         self._preview_cancel = threading.Event()
@@ -54,11 +56,11 @@ class ContactPanel:
         self._original_format = ""
         self.preview_hint = ""
         self.parent.bind("<Destroy>", self._close_preview, add="+")
-        for variable in (self.orientation_var, self.auto_detect_var,
+        for variable in (self.orientation_var,
                          self.show_date_var, self.show_exif_var, self.sort_var):
             variable.trace_add("write", self._schedule_preview)
-        for variable in (self.roll_id_var, self.film_var):
-            variable.trace_add("write", lambda *_: self._schedule_preview(delay=120))
+        for variable in (self.roll_id_var, self.film_var, self.auto_detect_var):
+            variable.trace_add("write", self._marking_changed)
         self.auto_detect_photos_in()
         self.load_film_library()
     
@@ -260,19 +262,26 @@ class ContactPanel:
         if self.page_count > 1:
             self._schedule_preview(page=(self.page_index + 1) % self.page_count)
 
-    def _schedule_preview(self, *_, page=0, delay=24):
+    def _marking_changed(self, *_):
+        self._schedule_preview(page=self.page_index, delay=16, keep=True)
+
+    def _schedule_preview(self, *_, page=0, delay=24, keep=False):
         self._preview_cancel.set()
         self._waiting_page = None
         if self._preview_timer is not None:
             self.parent.after_cancel(self._preview_timer)
             self._preview_timer = None
-        self.sheet_source = self.sheet_image = None
-        self.page_count = 0
+        keep = keep and self.sheet_source is not None and self.input_folder_var.get() and self.detected_format
+        if not keep:
+            self.sheet_source = self.sheet_image = None
+            self.page_count = 0
+            self.page_index = page
         self.preview_hint = ""
         if self.input_folder_var.get() and self.detected_format:
             self.preview_hint = "正在预览…" if self.lang == "zh" else "Preparing preview…"
             self._preview_timer = self.parent.after(delay, self._start_preview, page)
-        self._redraw_sheet()
+        if not keep:
+            self._redraw_sheet()
 
     def _start_preview(self, page):
         # Only the latest request waits for a busy decoder. Never queue old edits.
@@ -293,7 +302,7 @@ class ContactPanel:
         try:
             from apps.contact_preview import ContactPreview
             from apps.contact_sheet import ContactSheetPro
-            contact = ContactSheetPro(preview=ContactPreview(page, cancelled))
+            contact = ContactSheetPro(preview=ContactPreview(page, cancelled, self._preview_cache))
             result = contact.generate(output_dir=None, **params)
             if not cancelled.is_set() and min(bounds) > 10:
                 result["display"] = fit_preview(result["image"], bounds)
@@ -313,6 +322,9 @@ class ContactPanel:
                 self._start_preview(page)
             return
         self.preview_hint = error
+        if result is None:
+            self.sheet_source = self.sheet_image = None
+            self.page_count = 0
         if result is not None:
             self.sheet_source = result["image"]
             self.page_index = result["page"]
@@ -380,6 +392,7 @@ class ContactPanel:
             self.log(str(exc))
 
     def detect_and_set_format(self, folder):
+        self._preview_cache = PreviewCache()
         self._original_format = ""
         try:
             files = sorted(os.path.join(folder, f) for f in os.listdir(folder)

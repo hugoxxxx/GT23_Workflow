@@ -215,6 +215,12 @@ class Renderer135(BaseFilmRenderer):
         # CN: 绘制带微弱光晕效果的文字
         draw = ImageDraw.Draw(canvas)
         glow_color = (color[0], color[1], color[2], 75)
+        if (self.preview and len(text) <= 128 and min(pos) >= 0
+                and getattr(font, "path", None) and "\n" not in text):
+            mask, x, y = self.preview.cache.lettering(text, font, pos)
+            draw.bitmap((x + 1, y + 1), mask, fill=glow_color)
+            draw.bitmap((x, y), mask, fill=color)
+            return
         draw.text((pos[0]+1, pos[1]+1), text, font=font, fill=glow_color)
         draw.text(pos, text, font=font, fill=color)
 

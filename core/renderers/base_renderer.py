@@ -6,7 +6,8 @@ import sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 class BaseFilmRenderer:
-    def __init__(self, font_path="consola.ttf", font_size=44, *, scale=1, photo_loader=open_photo):
+    def __init__(self, font_path="consola.ttf", font_size=44, *, scale=1, photo_loader=open_photo, preview=None):
+        self.preview = preview
         self.scale = scale
         self.open_photo = photo_loader
         # EN: Get resource base path (works both in dev and PyInstaller exe)
@@ -143,6 +144,19 @@ class BaseFilmRenderer:
         return date_out, exif_out
     def frame(self, path, size, *, landscape=None, turn=90, fit=False, contain=False):
         """Apply the same geometry to original photos and cached previews."""
+        if self.preview is not None:
+            self.preview.check()
+            cache = self.preview.cache
+            key = size, landscape, turn, fit, contain
+            cached = cache.frames.get(path)
+            if cached and cached[0] == key:
+                return cached[1].copy()
+            image = self._frame(path, size, landscape, turn, fit, contain)
+            cache.remember(path, key, image)
+            return image
+        return self._frame(path, size, landscape, turn, fit, contain)
+
+    def _frame(self, path, size, landscape, turn, fit, contain):
         def geometry(width, height):
             rotate = ((landscape is True and height > width)
                       or (landscape is False and width > height))

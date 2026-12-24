@@ -17,7 +17,11 @@ from core.renderers.renderer_645 import Renderer645
 
 class ContactSheetPro:
     def __init__(self, *, preview=None):
-        self.meta = MetadataHandler()
+        if preview:
+            from apps.contact_preview import PreviewMetadata
+            self.meta = PreviewMetadata(preview)
+        else:
+            self.meta = MetadataHandler()
         self.preview = preview
         self.print_cfg = self.meta.get_contact_layout("135")
         options = {}
@@ -25,14 +29,11 @@ class ContactSheetPro:
             self.meta.contact_layouts = {
                 key: preview.scaled_config(cfg) for key, cfg in self.meta.contact_layouts.items()
             }
-            options = {"scale": preview.scale, "photo_loader": preview.open_photo}
-        self.renderers = {
-            "66": Renderer66(**options),
-            "645": Renderer645(**options),
-            "67": Renderer67(**options),
-            "135": Renderer135(**options),
-            "135HF": Renderer135HF(**options)
-        }
+            options = {"scale": preview.scale, "photo_loader": preview.open_photo, "preview": preview}
+        self._options = options
+        self._formats = {"66": Renderer66, "645": Renderer645, "67": Renderer67,
+                         "135": Renderer135, "135HF": Renderer135HF}
+        self.renderers = {} if preview else {key: cls() for key, cls in self._formats.items()}
 
     def run(self):
         try:
@@ -150,7 +151,8 @@ class ContactSheetPro:
             preview = self.preview
             if preview:
                 paths = preview.paths(paths)
-            raw_imgs = list(readable_headers(paths, errors))
+            raw_imgs = (preview.cache.headers(paths, errors, preview.check) if preview
+                        else list(readable_headers(paths, errors)))
             if not raw_imgs:
                 raise ValueError(_t("未找到可读取的图片", "No readable images"))
 
@@ -210,6 +212,8 @@ class ContactSheetPro:
                 orientation = "L"
             
             cfg = self.meta.get_contact_layout(layout_key)
+            if layout_key not in self.renderers:
+                self.renderers[layout_key] = self._formats[layout_key](**self._options)
             renderer = self.renderers[layout_key]
             grid = self.meta.get_contact_layout(f"645_{orientation}") if layout_key == "645" else cfg
             capacity = {"66": 12, "67": 10, "135HF": 72}.get(layout_key)

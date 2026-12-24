@@ -136,6 +136,13 @@ class MetadataHandler:
         return None
 
 
+    def manual_marking(self, name):
+        """Manual edge markings depend on the film library, not on the photo."""
+        query = name.upper().strip()
+        color = next((tuple(self.feature_db[key]["color"]) for key in self.sorted_features
+                      if key in query), (245, 130, 35, 210))
+        return name, name.upper(), color
+
     def get_data(self, img_path, is_digital_mode=False, manual_film=None):
         """ CN: 核心数据提取逻辑。 [必要修改 2/3] 增加 manual_film 参数默认值，确保 Renderer66/67 等调用不报错。 """
         from io import BytesIO
@@ -187,22 +194,7 @@ class MetadataHandler:
             # EN: If manual film is specified, use it directly (priority over auto-detection)
             # CN: 如果指定了手动胶片，直接使用（优先于自动识别）
             if manual_film:
-                m_q = manual_film.upper().strip()
-                manual_bundle = None
-                for feat in self.sorted_features:
-                    if feat == m_q or feat in m_q:
-                        manual_bundle = self.feature_db[feat]
-                        break
-
-                if manual_bundle:
-                    display_film = manual_film
-                    edge_code = manual_film.upper()
-                    contact_color = tuple(manual_bundle["color"])
-                else:
-                    # EN: If not found in database, use as-is
-                    # CN: 如果数据库中找不到，原样使用
-                    display_film = manual_film
-                    edge_code = manual_film.upper()
+                display_film, edge_code, contact_color = self.manual_marking(manual_film)
             else:
                 # EN: Auto-detection from EXIF (only when manual_film is not specified)
                 # CN: 从EXIF自动识别（仅在未指定手动胶片时）

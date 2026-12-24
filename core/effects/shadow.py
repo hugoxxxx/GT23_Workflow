@@ -49,55 +49,39 @@ class ShadowEngine:
         EN: Draw premium floating shadows with dynamic offsets.
         CN: 带有动态偏移参数的高级悬浮投影。
         """
-        from PIL import Image, ImageFilter, ImageDraw, ImageChops
-        
-        # 0. EN: Calculate shadow scale factor
-        long_edge = max(img.width, img.height)
-        sf = long_edge / 2000.0
-        
-        # --- 1. EN: OFF-SCREEN SHADOW COMPOSITE ---
-        max_blur = int(180 * sf)
-        margin = max_blur * 2
-        shadow_buf = Image.new("RGBA", (img.width + margin * 2, img.height + margin * 2), (0, 0, 0, 0))
-        
-        off_x, off_y = offset
-        
-        def draw_layer(radius, opacity, layer_off_x, layer_off_y, spread_neg, fade_strength=0.0):
-            nonlocal shadow_buf
-            s_w = max(10, img.width - int(spread_neg * sf) * 2)
-            s_h = max(10, img.height - int(spread_neg * sf) * 2)
-            
-            mask_l = Image.new("L", (s_w, s_h), 0)
-            d = ImageDraw.Draw(mask_l)
-            # EN: Force square corners (r=0) to eliminate 'bulging' illusion
-            r = 0
-            d.rounded_rectangle([0, 0, s_w, s_h], radius=r, fill=255)
-            
-            if fade_strength > 0:
-                h_grad = Image.new("L", (s_w, 1))
-                for x_px in range(s_w): 
-                    h_grad.putpixel((x_px, 0), int(255 * (1.0 - (x_px / s_w) * fade_strength)))
-                h_grad = h_grad.resize((s_w, s_h))
-                
-                v_grad = Image.new("L", (1, s_h))
-                for y_px in range(s_h):
-                    v_grad.putpixel((0, y_px), int(255 * (1.0 - (y_px / s_h) * fade_strength)))
-                v_grad = v_grad.resize((s_w, s_h))
-                
-                grad = ImageChops.multiply(h_grad, v_grad)
-                mask_l = ImageChops.multiply(mask_l, grad)
+        from PIL import ImageChops
 
-            mask_cv = Image.new("RGBA", (s_w, s_h), (0, 0, 0, 0))
-            mask_cv.putalpha(Image.eval(mask_l, lambda x: int(x * opacity / 255)))
-            
-            pos_x = margin + int(spread_neg * sf) + int(layer_off_x * sf)
-            pos_y = margin + int(spread_neg * sf) + int(layer_off_y * sf)
-            
-            layer = Image.new("RGBA", shadow_buf.size, (0, 0, 0, 0))
-            layer.paste(mask_cv, (pos_x, pos_y))
-            layer = layer.filter(ImageFilter.GaussianBlur(radius=radius))
-            
-            shadow_buf = Image.alpha_composite(shadow_buf, layer)
+        sf = max(img.size) / 2000.0
+        off_x, off_y = offset
+        combined = None
+
+        def draw_layer(radius, opacity, layer_off_x, layer_off_y, spread_neg, fade_strength=0.0):
+            nonlocal combined
+            inset = int(spread_neg * sf)
+            w = max(10, img.width - 2 * inset)
+            h = max(10, img.height - 2 * inset)
+            # Pillow approximates Gaussian blur with three box passes. Give each
+            # layer its full support before translating it onto the output canvas.
+            pad = 3 * radius + 2
+            left = x + inset + int(layer_off_x * sf) - pad
+            top = y + inset + int(layer_off_y * sf) - pad
+            layer = Image.new("L", (w + 2 * pad, h + 2 * pad))
+            if fade_strength:
+                def ramp(n):
+                    return bytes(int(255 * (1 - i / n * fade_strength)) for i in range(n))
+
+                horizontal = Image.frombytes("L", (w, 1), ramp(w)).resize((w, h))
+                vertical = Image.frombytes("L", (1, h), ramp(h)).resize((w, h))
+                mask = ImageChops.multiply(horizontal, vertical)
+                del horizontal, vertical
+                layer.paste(mask.point(lambda v: int(v * opacity / 255)), (pad, pad))
+                del mask
+            else:
+                layer.paste(opacity, (pad, pad, pad + w, pad + h))
+            blurred = layer.filter(ImageFilter.GaussianBlur(radius))
+            del layer
+            visible = blurred.crop((-left, -top, canvas.width - left, canvas.height - top))
+            combined = visible if combined is None else ImageChops.screen(combined, visible)
 
         # EN: Multi-layer composite based on base offset with defined ratios
         # CN: 基于基础偏移量的多层复合（使用比例系数）
@@ -120,5 +104,5 @@ class ShadowEngine:
                    layer_off_x=int(off_x * CONTACT_RATIO), layer_off_y=int(off_y * CONTACT_RATIO), 
                    spread_neg=0, fade_strength=0.0)
         
-        canvas.paste(shadow_buf, (x - margin, y - margin), shadow_buf)
+        canvas.paste("black", (0, 0, *canvas.size), combined)
         canvas.paste(img, (x, y))
