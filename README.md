@@ -1,8 +1,7 @@
 # GT23 Film Workflow / GT23 胶片工作流
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-2.5.1-blue.svg)](https://github.com/hugoxxxx/GT23_Workflow/releases/tag/v2.5.1)
-[![Development](https://img.shields.io/badge/dev-2.6.0--dev-555555)](./RELEASE_NOTES_v2.6.0.md)
+[![Version](https://img.shields.io/badge/version-2.6.0-blue.svg)](https://github.com/hugoxxxx/GT23_Workflow/releases/tag/v2.6.0)
 
 ---
 
@@ -14,13 +13,13 @@
 
 胶片扫描件里，往往找不到当时用的相机、镜头，更别说胶卷型号了。譬如下面这卷，用的是 Contax T3，镜头是 Sonnar T* 35mm F2.8，胶卷是富士 SUPERIA X-TRA 400。把这几项存成一个拍摄预设，整卷都可以用。换成数码照片，直接读 EXIF 就行。
 
-**[📥 Windows 单文件版 v2.5.1](https://github.com/hugoxxxx/GT23_Workflow/releases/download/v2.5.1/GT23_Workflow_v2.5.1.exe)**　·　[历次发布 / Releases](https://github.com/hugoxxxx/GT23_Workflow/releases)　·　[也赶一回 Rust 重构的潮流 / v2.6.0 开发手记](./RELEASE_NOTES_v2.6.0.md)
+**[📥 Windows x64 单文件版 v2.6.0](https://github.com/hugoxxxx/GT23_Workflow/releases/download/v2.6.0/GT23_Workflow_v2.6.0.exe)**　·　[历次发布 / Releases](https://github.com/hugoxxxx/GT23_Workflow/releases)　·　[也赶一回 Rust 重构的潮流 / v2.6.0 开发手记](./RELEASE_NOTES_v2.6.0.md)
 
 ---
 
 ## 1. 🖼️ GUI Preview / 界面预览
 
-**Contax T3 · Fujifilm SUPERIA X-TRA 400**　以下为 v2.6.0 开发版实拍样片及操作界面，点击图片可放大。
+**Contax T3 · Fujifilm SUPERIA X-TRA 400**　以下为 v2.6.0 的样片及操作界面，点击图片可放大。
 
 | ① Frame / 构图 · 磨砂玻璃 | ② Info / 信息 · 浅色边框 |
 |:---:|:---:|
@@ -79,7 +78,7 @@
 
 ## 5. 📝 Version History / 版本记录
 
-1. [v2.6.0 开发版](./RELEASE_NOTES_v2.6.0.md)　Python 和 Rust 各做了什么，5 张照片到底能省几秒。另修复投影横线和底片索引换胶片慢的问题。
+1. [v2.6.0](./RELEASE_NOTES_v2.6.0.md)　Python 和 Rust 各做了什么，5 张照片到底能省几秒。另修复投影横线和底片索引换胶片慢的问题。
 2. [v2.5.1](./RELEASE_NOTES_v2.5.1.md)　底片索引实时预览，标准 135 自动排版。
 3. [v2.5.0](./RELEASE_NOTES_v2.5.0.md)　浅色界面、自由构图、标题拖动、自定义胶片和拍摄预设。
 4. [Change Log / 完整更新记录](./change_log.md)

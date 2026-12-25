@@ -1,6 +1,6 @@
-# v2.6.0-dev 混合导出
+# v2.6.0 混合导出
 
-Windows x64 本地开发版。打开「边框工具」或「底片索引」正常导出，程序自动选择处理方式，无需安装 Rust 或切换开关。预览沿用原有缩略图缓存和低分辨率渲染。
+Windows x64 正式版。打开「边框工具」或「底片索引」正常导出，程序自动选择处理方式，无需安装 Rust 或切换开关。预览沿用原有缩略图缓存和低分辨率渲染。
 
 ## 适用范围
 
@@ -35,10 +35,10 @@ python -B -m unittest discover -s tests -v
 $env:GT23_REQUIRE_NATIVE = "1"
 python -B main.py --self-test
 .\build_gui.bat --native
-& .\dist\v2.6.0-dev\GT23_Workflow_v2.6.0-dev.exe --self-test
+& .\dist\v2.6.0\GT23_Workflow_v2.6.0.exe --self-test
 ```
 
-源码运行从仓库的 `build/native` 加载，打包版从应用内的 native 目录加载。不要从输入照片目录手动加载 DLL。原生自检要求实际加速一张图片并与 Pillow 的完整 JPG 字节比较。复现历史性能对照见 [实验说明](../experiments/rust_render/PIPELINE.md)，其中数据来自原型，开发版增加了输入校验和安全写盘。
+源码运行从仓库的 `build/native` 加载，打包版从应用内的 native 目录加载。不要从输入照片目录手动加载 DLL。原生自检要求实际加速一张图片并与 Pillow 的完整 JPG 字节比较。复现历史性能对照见 [实验说明](../experiments/rust_render/PIPELINE.md)，其中数据来自原型，正式版增加了输入校验和安全写盘。
 
 ## 依赖声明
 

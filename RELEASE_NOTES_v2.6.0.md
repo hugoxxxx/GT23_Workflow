@@ -53,4 +53,4 @@
 2. **看预览。** 切照片、改边距和拖动画框后，等预览的时间短了。第一次打开整卷 JPEG，也会按张数安排多张一起读。
 3. **导出。** 还是点「导出全部」或「导出底片索引」。Windows 混合版自带加速库，内存允许时最多同时处理两张，按原顺序保存。不用装 Rust，也不用自己选引擎。
 
-[单项实验](./experiments/rust_render/README.md) · [整批导出实验](./experiments/rust_render/PIPELINE.md) · [开发版加速范围](./native/README.md) · [预览测试](./docs/performance-v2.6.0.md)
+[单项实验](./experiments/rust_render/README.md) · [整批导出实验](./experiments/rust_render/PIPELINE.md) · [正式版加速范围](./native/README.md) · [预览测试](./docs/performance-v2.6.0.md)
